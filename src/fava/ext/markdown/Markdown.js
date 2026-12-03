@@ -9,6 +9,7 @@ export default {
     const saveBtn = document.getElementById("md-save");
     const newBtn = document.getElementById("md-new");
     const newName = document.getElementById("md-new-name");
+    const toggleBtn = document.getElementById("md-files-toggle");
     const listEl = document.getElementById("md-files");
     const textEl = document.getElementById("md-text");
     if (
@@ -18,6 +19,7 @@ export default {
       !(saveBtn instanceof HTMLButtonElement) ||
       !(newBtn instanceof HTMLButtonElement) ||
       !(newName instanceof HTMLInputElement) ||
+      !(toggleBtn instanceof HTMLButtonElement) ||
       !(listEl instanceof HTMLElement) ||
       !(textEl instanceof HTMLTextAreaElement)
     ) {
@@ -47,6 +49,21 @@ export default {
     let currentName = "";
     let currentSha = "";
     let loadedSource = "";
+
+    // On a phone the file list stacks above the editor; collapse
+    // it once a file is open so the editor gets the screen, and
+    // let the Files button bring it back.
+    const smallScreen = () => window.innerWidth <= 700;
+    const collapseList = () => {
+      if (smallScreen()) {
+        listEl.classList.add("md-collapsed");
+        window.setTimeout(() => editor.codemirror.refresh(), 60);
+      }
+    };
+    toggleBtn.addEventListener("click", () => {
+      listEl.classList.toggle("md-collapsed");
+      window.setTimeout(() => editor.codemirror.refresh(), 60);
+    });
 
     const dirty = () => currentName !== "" && editor.value() !== loadedSource;
 
@@ -81,6 +98,7 @@ export default {
           saveBtn.disabled = false;
           say("");
           markOpen();
+          collapseList();
         })
         .catch(() => say("Could not open that file.", true));
     };
@@ -143,6 +161,7 @@ export default {
       saveBtn.disabled = false;
       say("");
       markOpen();
+      collapseList();
       editor.codemirror.focus();
     });
   },
