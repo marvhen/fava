@@ -1,0 +1,406 @@
+{% set data = extension.picker_data() %}
+
+<h2>Inbound</h2>
+
+<style>
+  :root { color-scheme: light; }
+  .bp-conflict { background: #f8d7da; border: 1px solid #d39a9f; border-radius: 6px; padding: 8px 10px; margin: 10px 0; }
+  #bp-branch-select { max-width: calc(100vw - 100px); }
+  @media (max-width: 768px) {
+    #bp-branch-select { display: block; width: 100%; max-width: none; margin-bottom: 6px; }
+    .bp-move-select { display: block; width: 100%; margin-bottom: 6px; }
+  }
+  .bp-meta { color: #666; font-size: 13px; overflow-wrap: anywhere; }
+  #bp-status { margin: 10px 0; min-height: 1.2em; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-conflict { overflow-wrap: anywhere; }
+  .bp-error { color: #a00; font-weight: bold; }
+  .bp-file { border: 1px solid #ccc; border-radius: 6px; margin: 8px 0; }
+  .bp-file-head { padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; display: flex; align-items: stretch; }
+  .bp-head-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-caboose { flex: 0 0 3.2em; display: flex; align-items: center; justify-content: center; margin: -8px -10px -8px 10px; border-left: 1px solid #e3e3e3; border-top-right-radius: 5px; background: #fafafa; cursor: pointer; }
+  @media (hover: hover) and (pointer: fine) {
+    .bp-file-head:hover { background: #f0f0f0; }
+  }
+  .bp-file pre { margin: 0; padding: 8px 10px; overflow-x: auto; font-size: 12px; border-top: 1px solid #e3e3e3; }
+  .bp-row { display: flex; }
+  .bp-lno { flex: 0 0 3.2em; margin-right: 1em; text-align: right; color: #888; text-decoration: none; user-select: none; }
+  a.bp-lno:hover { text-decoration: underline; }
+  .bp-code { white-space: pre; }
+  /* iOS Safari otherwise inflates the long code lines in a
+     diff (its automatic text-size adjustment) while leaving
+     the short header lines alone, so one diff shows two font
+     sizes; pinning the adjustment keeps every line at the
+     pre's 12px. */
+  .bp-file pre, #bp-commits pre, .bp-create-pre, .bp-create-viewer pre, .bp-stash pre { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .bp-file embed.bp-media:not([hidden]) { display: block; width: 100%; height: 480px; border: none; border-top: 1px solid #e3e3e3; }
+  .bp-file img.bp-media:not([hidden]) { display: block; width: 100%; height: 480px; object-fit: contain; border-top: 1px solid #e3e3e3; }
+  pre img.bp-media { display: block; width: 100%; height: auto; }
+  /* Doc previews in a pre (stash and commit files): on desktop
+     they take the full width and most of the viewport height so
+     a statement page is readable without downloading; the 33vh
+     cap was a mobile sizing and stays on small screens only
+     (Marvin, 2026-12-02). A pdf embed has no intrinsic size, so
+     without an explicit height it falls back to the tiny
+     default embed box. */
+  pre:has(img.bp-media) { max-height: 80vh; overflow-y: auto; }
+  pre embed.bp-media:not([hidden]) { display: block; width: 100%; height: 80vh; border: none; }
+  @media (max-width: 768px) {
+    pre:has(img.bp-media) { max-height: 33vh; }
+    pre embed.bp-media:not([hidden]) { height: 33vh; }
+  }
+  .bp-download { margin: 0; padding: 8px 10px; border-top: 1px solid #e3e3e3; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-add { color: #137333; }
+  .bp-del { color: #b3261e; }
+  .bp-hdr { color: #666; }
+  .bp-actions { margin-left: 1em; font-size: 12px; white-space: nowrap; }
+  .bp-actions a { margin-right: 0.7em; }
+  .bp-file .bp-actions { display: inline-flex; flex-wrap: wrap; row-gap: 4px; white-space: normal; vertical-align: top; }
+  .bp-part-toggle { margin-left: 4px; padding: 0 6px; font-size: 12px; cursor: pointer; }
+  .bp-part-toggle:disabled { opacity: 0.4; cursor: default; }
+  .bp-part-toggle.bp-alt { background: hsla(203, 100%, 50%, 0.22); }
+  .bp-entry-panel { margin: 6px 0; }
+  .bp-entry-cand { display: block; margin: 2px 0; text-align: left; }
+  .bp-pick { margin: 6px 0; }
+  .bp-pick-name { font-size: 12px; color: #666; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-picker { margin-top: 6px; }
+  .bp-picker-filter { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+  .bp-picker-tree { max-height: 260px; overflow: auto; border: 1px solid #e3e3e3; border-radius: 4px; padding: 6px 8px; font-size: 12px; }
+  .bp-picker-tree details { margin-left: 12px; }
+  .bp-picker-tree summary { cursor: pointer; padding: 1px 0; list-style: none; }
+  .bp-picker-tree summary::-webkit-details-marker { display: none; }
+  .bp-picker-tree summary::marker { content: none; }
+  .bp-tree-arrow { display: inline-block; width: 1em; font-size: 10px; color: #888; }
+  .bp-picker-file { display: block; margin-left: 12px; cursor: pointer; padding: 1px 0; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-check { width: 20px; height: 20px; margin: 0; }
+  #bp-bulk { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  #bp-bulk-count { white-space: nowrap; }
+  #bp-staged-bulk-count { display: block; white-space: nowrap; }
+  #bp-bulk.bp-disabled { opacity: 0.55; }
+  #bp-bulk.bp-disabled .bp-actions a { pointer-events: none; }
+  #bp-bulk.bp-disabled .bp-actions a#bp-bulk-select-all { pointer-events: auto; }
+  #bp-bulk.bp-disabled .bp-actions a#bp-bulk-stage-all { pointer-events: auto; }
+  .bp-staged-tools { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .bp-staged-tools .bp-actions:first-child { margin-left: 0; }
+  #bp-staged-actions.bp-disabled { opacity: 0.55; }
+  #bp-staged-actions.bp-disabled a { pointer-events: none; }
+  #bp-staged-bulk.bp-disabled { opacity: 0.55; }
+  #bp-staged-bulk.bp-disabled a { pointer-events: none; }
+  #bp-bulk .bp-actions { display: inline-flex; flex-wrap: wrap; row-gap: 4px; white-space: normal; vertical-align: top; }
+  .bp-parts { margin-bottom: 6px; }
+  .bp-parts label, .bp-form > label { margin-right: 0.8em; white-space: nowrap; }
+  .bp-parts input, .bp-parts select, .bp-form > label input, .bp-form > label select { margin-left: 0.3em; }
+  .bp-form { padding: 8px 10px; border-top: 1px solid #e3e3e3; }
+  .bp-doc-ops { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+  .bp-doc-ops[hidden] { display: none; }
+  .bp-doc-op { padding: 4px 10px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
+  a.bp-doc-op { display: inline-block; text-decoration: none; }
+  .bp-type-on { background: #dceeff; border-color: #7db3e8; font-weight: bold; }
+  .bp-stash { border: 1px solid #ccc; border-radius: 6px; margin: 8px 0; padding: 8px 10px; }
+  .bp-stash-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .bp-stash-toggle { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: inherit; text-decoration: none; cursor: pointer; padding: 4px 0; }
+  .bp-stash .bp-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 0; white-space: normal; }
+  .bp-stash .bp-actions a { margin-right: 0; }
+  /* A stashed file is one full-width button: the whole row
+     is the tap target, and a long path wraps inside it, the
+     button growing taller to fit (Marvin, 2026-11-30). */
+  .bp-stash a.bp-stash-file-btn { display: block; width: 100%; box-sizing: border-box; text-align: left; white-space: normal; overflow-wrap: anywhere; word-break: break-all; padding: 10px; margin: 4px 0; line-height: 1.4; }
+  /* The stash's own buttons live at the top of its body, so
+     they show only while the stash is expanded (Marvin,
+     2026-11-30). */
+  .bp-stash-body > .bp-actions { margin: 2px 0 6px; }
+  /* A stashed file's rename/delete buttons sit under its
+     preview and show only while the file is expanded; the
+     [hidden] rule is needed because .bp-actions sets a
+     display that would otherwise beat the hidden attribute
+     (Marvin, 2026-11-30). */
+  .bp-stash-file-actions { margin: 2px 0 6px; }
+  .bp-stash-file-actions[hidden] { display: none; }
+  .bp-form .bp-create-pre { margin: 0 0 6px; padding: 0; border-top: none; font-size: 12px; overflow-x: auto; }
+  .bp-part-link { color: var(--link-color); text-decoration: none; cursor: pointer; }
+  .bp-doc-line { cursor: pointer; color: var(--link-color); }
+  .bp-selected { background: hsla(203, 100%, 50%, 0.22); border-radius: 3px; }
+  .bp-part-ph { color: #888; }
+  .bp-field { margin: 14px 0; }
+  .bp-field > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  .bp-field input[type="date"], .bp-field input[type="number"], .bp-field input[type="text"], .bp-field select, .bp-field textarea { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-bottom: 0; }
+  .bp-acct-toggle { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; text-align: left; background: #fff; color: #222; border: 1px solid #999; border-radius: 4px; overflow-wrap: anywhere; cursor: pointer; }
+  .bp-acct-panel { border: 1px solid #ccc; border-radius: 6px; margin-top: 4px; padding: 6px; }
+  .bp-acct-filter { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-bottom: 6px; }
+  .bp-acct-list { max-height: 320px; overflow-y: auto; }
+  .bp-acct-row { display: flex; align-items: center; gap: 4px; padding: 9px 8px; cursor: pointer; }
+  .bp-acct-row + .bp-acct-row { border-top: 1px solid #eee; }
+  .bp-acct-arrow { flex: none; width: 1em; text-align: center; color: #666; }
+  .bp-acct-label { overflow-wrap: anywhere; }
+  .bp-acct-group { color: #555; }
+  .bp-acct-none { padding: 9px 8px; color: #666; }
+  .bp-acct-actions { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .bp-doc-row { padding: 8px; border: 1px solid #e3e3e3; border-radius: 4px; margin-bottom: 6px; }
+  .bp-doc-ref { cursor: pointer; color: var(--link-color); font-size: 14px; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-doc-ref.bp-doc-missing { color: red; }
+  .bp-doc-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+  .bp-doc-typed { flex: 1; min-width: 140px; font-size: 16px; padding: 8px; box-sizing: border-box; }
+  .bp-narr-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .bp-posting-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .bp-posting-row > div { flex: none; min-width: 0; }
+  /* The amount sits on its own line under the account.
+     Scoped under .bp-field so this beats the .bp-field
+     input width:100% rule above (which otherwise stretches
+     the amount box across the whole line -- Marvin,
+     2026-12-01). */
+  .bp-field .bp-posting-row .bp-posting-amt { width: 110px; flex: none; align-self: flex-start; }
+  .bp-oob-hint { color: red; margin: 6px 0; }
+  .bp-oob-input { color: red; }
+  .bp-raw-postings { font-size: 12px; overflow-x: auto; margin: 0; }
+  .bp-syntax-toggle { margin: 4px 0 8px; }
+  .bp-create-viewer { margin-bottom: 6px; }
+  .bp-create-viewer { margin-bottom: 6px; }
+  .bp-create-viewer embed.bp-viewer-media { display: block; width: 100%; height: 33vh; border: 1px solid #e3e3e3; }
+  .bp-create-viewer img.bp-viewer-media { display: block; width: 100%; height: 33vh; object-fit: contain; border: 1px solid #e3e3e3; }
+  .bp-create-viewer pre.bp-viewer-text { margin: 0; padding: 8px 10px; overflow-x: auto; font-size: 12px; border: 1px solid #e3e3e3; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  .bp-create-edit textarea { margin-bottom: 0; }
+  .bp-doc-line.bp-doc-missing { color: red; }
+  .bp-oob { color: red; }
+  #bp-commits { margin: 8px 0; }
+  #bp-commits-head { cursor: pointer; }
+  #bp-staged-head { cursor: pointer; }
+  #bp-commits pre, .bp-stash pre { margin: 6px 0 2px; padding: 8px 10px; overflow-x: auto; font-size: 12px; border: 1px solid #e3e3e3; border-radius: 4px; }
+  .bp-plaid-panel { max-height: 320px; overflow-y: auto; white-space: pre; }
+  #bp-commits embed.bp-media { display: block; width: 100%; height: 480px; border: none; }
+  #bp-commits img.bp-media { display: block; width: 100%; height: 480px; object-fit: contain; }
+  .bp-commit { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; overflow-wrap: anywhere; }
+  .bp-commit-hash { font-family: monospace; color: #666; }
+  .bp-commit-files { font-size: 12px; color: #666; margin-top: 4px; white-space: pre-line; word-break: break-all; }
+  .bp-form textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; margin-bottom: 6px; }
+  .bp-form > label.bp-path-label { display: block; font-size: 12px; margin: 0 0 2px; white-space: normal; }
+</style>
+
+{% if data["merge_in_progress"] %}
+<div class="bp-conflict">
+  <b>A merge is in progress with unresolved conflicts.</b>
+  Resolve these files by hand, then commit the merge:
+  <ul>
+    {% for path in data["conflicts"] %}<li>{{ path }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div id="bp-status"></div>
+
+<p>
+  <select id="bp-branch-select">
+    {% for branch in data["branches"] %}
+    <option value="{{ branch["name"] }}"{% if branch["current"] %} selected{% endif %}{% if branch["deletable"] %} data-deletable="1"{% endif %}>{{ branch["name"] }}{% if branch["current"] %} (current){% endif %} — {% if branch["commits_ahead"] %}{{ branch["commits_ahead"] }} commit(s) ahead of main{% else %}at main's tip{% endif %}</option>
+    {% endfor %}
+    <option value="__create_new_branch__">&lt;create a new branch&gt;</option>
+  </select>
+  <button type="button" id="bp-switch" disabled>Switch</button>
+  <button type="button" id="bp-push" hidden>Push</button>
+  <button type="button" id="bp-delete" hidden>Delete Branch</button>
+</p>
+
+<div id="bp-editor-section" hidden>
+<h3>Part-by-Part Editor</h3>
+<div class="bp-form bp-editor-form" id="bp-editor" hidden>
+  <div class="bp-fields"></div>
+  <div class="bp-create-viewer" hidden></div>
+  <button type="button" class="bp-doc-op bp-syntax-toggle">bc Syntax</button>
+  <pre class="bp-create-pre" hidden></pre>
+  <button type="button" class="bp-submit">Submit</button>
+  <button type="button" class="bp-cancel">Cancel</button>
+  <div class="bp-meta" id="bp-editor-note"></div>
+</div>
+</div>
+
+<h3 id="bp-commits-head">{{ data["commits"]["commits"] | length }} Commit{{ "s" if data["commits"]["commits"] | length != 1 }} on {{ data["commits"]["branch"] }}</h3>
+<div id="bp-commits" hidden>
+{% for commit in data["commits"]["commits"] %}
+  <div class="bp-commit">
+    <div><span class="bp-commit-hash">{{ commit["short"] }}</span> {{ commit["subject"] }} <span class="bp-meta">({{ commit["ago"] }})</span><span class="bp-actions"><a href="#" class="bp-soft-reset" data-hash="{{ commit["hash"] }}" data-subject="{{ commit["subject"] }}">soft reset from this commit</a></span>{% if loop.first %} <span class="bp-move">move to <select class="bp-move-target">{% for branch in data["branches"] %}{% if not branch["current"] and branch["name"] != "main" %}<option value="{{ branch["name"] }}">{{ branch["name"] }}</option>{% endif %}{% endfor %}<option value="__create_new_branch__">&lt;create a new branch&gt;</option></select> <button type="button" class="bp-doc-op bp-move-btn" data-mode="pick" data-hash="{{ commit["hash"] }}" data-subject="{{ commit["subject"] }}">cherry-pick</button> <button type="button" class="bp-doc-op bp-move-btn" data-mode="append" data-hash="{{ commit["hash"] }}" data-subject="{{ commit["subject"] }}">append added lines</button></span>{% endif %}</div>
+    {% for f in commit["files"] %}
+    <div class="bp-commit-files"><a href="#" class="bp-commit-file" data-hash="{{ commit["hash"] }}" data-path="{{ f["path"] }}">{{ f["status"] }}&nbsp;&nbsp;{{ f["path"] }}</a></div>
+    <pre class="bp-commit-diff" hidden></pre>
+    {% endfor %}
+  </div>
+{% endfor %}
+{% if not data["commits"]["commits"] %}<p class="bp-meta">No commits ahead of main.</p>{% endif %}
+</div>
+
+<div id="bp-staged">
+<h3 id="bp-staged-head">Staged changes ({{ data["staged"] | length }})</h3>
+<div id="bp-staged-list" hidden>
+  <div class="bp-staged-tools"><span id="bp-staged-bulk-count"></span><span class="bp-actions"><a href="#" id="bp-staged-select-all">select all</a></span><span class="bp-actions{% if not data["staged"] %} bp-disabled{% endif %}" id="bp-staged-actions"><a href="#" id="bp-commit-staged">commit</a></span><span class="bp-actions bp-disabled" id="bp-staged-bulk"><a href="#" id="bp-bulk-unstage">unstage selected</a></span><span class="bp-actions bp-disabled" id="bp-staged-stash"><a href="#" id="bp-staged-stash-link">stash</a></span></div>
+  <div class="bp-form bp-stash-form" hidden>
+    <label>Stash <select class="bp-stash-target">
+      <option value="">&lt;new stash&gt;</option>
+      {% for s in data["stashes"] %}<option value="{{ s["commit"] }}">{{ s["name"] }}</option>{% endfor %}
+    </select></label>
+    <span class="bp-stash-name-controls">
+      <button type="button" class="bp-doc-op bp-reason" data-prefix="Nn">Needs Name</button>
+      <button type="button" class="bp-doc-op bp-reason" data-prefix="Nr">Needs Receipt</button>
+      <button type="button" class="bp-doc-op bp-reason" data-prefix="Ne">Needs Entry</button>
+      <button type="button" class="bp-doc-op bp-reason" data-prefix="Np">Needs Plaid</button>
+      <button type="button" class="bp-doc-op bp-reason" data-prefix="Rdy">Ready</button>
+      <label>Name <input type="text" class="bp-stash-name"></label>
+    </span>
+    <button type="button" class="bp-submit">Stash</button>
+    <button type="button" class="bp-cancel">Cancel</button>
+    <div class="bp-meta bp-stash-name-controls">The reason buttons fill the name in as code, amount, payee &mdash; read from the first selected file whose name carries them. Edit the name freely for the exceptions.</div>
+  </div>
+  {% for change in data["staged"] %}
+  <div class="bp-file bp-staged-file" data-path="{{ change["path"] }}" data-kind="{{ change["kind"] }}" data-staged="1">
+    <div class="bp-file-head"><span class="bp-head-main">{{ change["status"] }}&nbsp;&nbsp;{{ change["path"] }}<span class="bp-actions"><a href="#" class="bp-act" data-act="unstage">unstage</a>{% if not change["path"].endswith(".bean") and change["status"] != "D" %}<a href="#" class="bp-act" data-act="add-to-entry">add to entry</a>{% endif %}</span></span><label class="bp-caboose"><input type="checkbox" class="bp-check-staged" aria-label="Select {{ change["path"] }}"></label></div>
+    {% if change["kind"] == "pdf" %}
+    <embed class="bp-media" type="application/pdf" hidden>
+    {% elif change["kind"] == "image" %}
+    <img class="bp-media" alt="{{ change["path"] }}" hidden>
+    {% elif change["kind"] == "other" %}
+    <p class="bp-download" hidden><a href="file?path={{ change["path"]|urlencode }}&staged=1&download=1" download>Download {{ change["path"] }}</a></p>
+    {% else %}
+    <pre hidden></pre>
+    {% endif %}
+    <div class="bp-entry-panel" hidden></div>
+  </div>
+  {% endfor %}
+</div>
+</div>
+
+<div id="bp-changes">
+<h3 id="bp-changes-head">Unstaged changes ({{ data["changes"] | length }})</h3>
+{% for book, payees in data["payees"].items() %}
+<datalist id="bp-payees-{{ book }}">{% for p in payees %}<option value="{{ p }}">{% endfor %}</datalist>
+{% endfor %}
+{% for book, by_payee in data["narratives"].items() %}
+{% for payee, narratives in by_payee.items() %}
+<datalist id="bp-narr-{{ book }}-{{ payee }}">{% for n in narratives %}<option value="{{ n }}">{% endfor %}</datalist>
+{% endfor %}
+{% endfor %}
+{% for book, accounts in data["accounts"].items() %}
+<datalist id="bp-accounts-{{ book }}">{% for a in accounts %}<option value="{{ a }}">{% endfor %}</datalist>
+{% endfor %}
+<div id="bp-changes-list" hidden>
+<div id="bp-bulk" class="bp-disabled">
+  <span id="bp-bulk-count"></span>
+  <span class="bp-actions"><a href="#" id="bp-bulk-select-all">select all</a><a href="#" id="bp-bulk-stage-all">stage all</a><a href="#" id="bp-bulk-delete">delete</a><a href="#" id="bp-bulk-rename">rename</a><a href="#" id="bp-bulk-move">move</a><a href="#" id="bp-bulk-create-entry">CreateEntry</a><a href="#" id="bp-bulk-submit-separate">MuseSeparately</a><a href="#" id="bp-bulk-submit-together">MuseTogether</a></span>
+  <div class="bp-form bp-bulk-rename-form" hidden>
+    <label>Entity <select class="bp-bulk-book">{% for b in data["books"] %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></label>
+    <label>Date <input type="date" class="bp-bulk-date"></label>
+    <label>Payee <input type="text" class="bp-bulk-payee" list="bp-payees-mb"></label>
+    <label>Amount <input type="number" class="bp-bulk-amount" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></label>
+    <label>Narrative <input type="text" class="bp-bulk-narrative"></label>
+    <button type="button" class="bp-submit">Submit</button>
+    <button type="button" class="bp-cancel">Cancel</button>
+    <div class="bp-meta">Blank parts keep each file's own value; the payee is presumed to be the folder a file already sits in. For a file whose name carries no date, the date comes from the file itself (photo EXIF, PDF creation date); a file whose date cannot be determined is left unchanged and reported. A blank amount is 0.00. Extensions are normalized (lower case, .jpg over .jpeg); a name that is already taken gets 2, 3, &hellip; added directly to it.</div>
+  </div>
+  <div class="bp-form bp-bulk-move-form" hidden>
+    <select class="bp-move-select">
+      {% for branch in data["branches"] %}{% if branch["name"] != "main" and not branch["current"] %}<option value="{{ branch["name"] }}">{{ branch["name"] }}</option>{% endif %}{% endfor %}
+      <option value="__create_new_branch__">&lt;create a new branch&gt;</option>
+    </select>
+    <button type="button" class="bp-submit">Submit</button>
+    <button type="button" class="bp-cancel">Cancel</button>
+  </div>
+</div>
+<div>
+  {% for change in data["changes"] %}
+  <div class="bp-file" data-path="{{ change["path"] }}" data-kind="{{ change["kind"] }}">
+    <div class="bp-file-head"><span class="bp-head-main">{{ change["status"] }}&nbsp;&nbsp;{{ change["path"] }}{% if not change["path"].endswith(".bean") and change["status"] != "D" %}<span class="bp-actions"><a href="#" class="bp-act" data-act="delete">delete</a><a href="#" class="bp-act" data-act="rename">rename</a><a href="#" class="bp-act" data-act="move">move</a><a href="#" class="bp-act" data-act="create-entry">CreateEntry</a><a href="#" class="bp-act" data-act="add-to-entry">add to entry</a><a href="#" class="bp-act" data-act="stage">stage</a>{% if change["path"] in data["submitted"] %}<span class="bp-meta">submitted</span>{% else %}<a href="#" class="bp-act" data-act="submit">Muse</a>{% endif %}<a href="file?path={{ change["path"]|urlencode }}&download=1" download class="bp-act" data-act="download">download</a></span>{% endif %}{% if not change["path"].endswith(".bean") and change["status"] == "D" %}<span class="bp-actions"><a href="#" class="bp-act" data-act="stage">stage</a></span>{% endif %}{% if change["path"].endswith(".bean") and change["status"] != "D" %}<span class="bp-actions"><a href="#" class="bp-act" data-act="stage">stage</a></span>{% endif %}</span>{% if not change["path"].endswith(".bean") and change["status"] != "D" %}<label class="bp-caboose"><input type="checkbox" class="bp-check" aria-label="Select {{ change["path"] }}"></label>{% endif %}</div>
+    {% if not change["path"].endswith(".bean") and change["status"] != "D" %}
+    <div class="bp-form bp-rename-form" hidden>
+      <div class="bp-parts">
+        <label>Entity <select class="bp-part-book">{% if change["path"].startswith("t/") %}<option value="t">t</option>{% endif %}{% for b in data["books"] %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></label>
+        <label>Date <input type="date" class="bp-part-date"><button type="button" class="bp-part-toggle" data-part="date" title="Swap between this file's value and the picked file's" disabled>⇄</button></label>
+        <label>Amount <input type="number" class="bp-part-amount" inputmode="decimal" step="0.01" min="0" placeholder="0.00"><button type="button" class="bp-part-toggle" data-part="amount" title="Swap between this file's value and the picked file's" disabled>⇄</button></label>
+        <label>Payee <input type="text" class="bp-part-payee" list="bp-payees-mb"><button type="button" class="bp-part-toggle" data-part="payee" title="Swap between this file's value and the picked file's" disabled>⇄</button></label>
+        <label>Narrative <input type="text" class="bp-part-narrative"><button type="button" class="bp-part-toggle" data-part="narrative" title="Swap between this file's value and the picked file's" disabled>⇄</button></label>
+      </div>
+      <div class="bp-pick">
+        <button type="button" class="bp-pick-open">Copy parts from another file…</button>
+        <span class="bp-pick-name"></span>
+        <div class="bp-picker" hidden>
+          <input type="text" class="bp-picker-filter" placeholder="Filter by filename">
+          <div class="bp-picker-tree"></div>
+        </div>
+      </div>
+      <textarea class="bp-rename-input" rows="1">{{ change["path"] }}</textarea>
+      <button type="button" class="bp-submit">Submit</button>
+      <button type="button" class="bp-cancel">Cancel</button>
+    </div>
+    <div class="bp-form bp-move-form" hidden>
+      <select class="bp-move-select">
+        {% for branch in data["branches"] %}{% if branch["name"] != "main" and not branch["current"] %}<option value="{{ branch["name"] }}">{{ branch["name"] }}</option>{% endif %}{% endfor %}
+        <option value="__create_new_branch__">&lt;create a new branch&gt;</option>
+      </select>
+      <button type="button" class="bp-submit">Submit</button>
+      <button type="button" class="bp-cancel">Cancel</button>
+    </div>
+    <div class="bp-entry-panel" hidden></div>
+    {% endif %}
+    {% if change["kind"] == "pdf" %}
+    <embed class="bp-media" type="application/pdf" hidden>
+    {% elif change["kind"] == "image" %}
+    <img class="bp-media" alt="{{ change["path"] }}" hidden>
+    {% elif change["kind"] == "other" %}
+    <p class="bp-download" hidden><a href="file?path={{ change["path"]|urlencode }}&download=1" download>Download {{ change["path"] }}</a></p>
+    {% else %}
+    <pre hidden></pre>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+</div>
+
+{% if data["stashes"] %}
+<h3 id="bp-stashes-head">Stashes ({{ data["stashes"] | length }})</h3>
+<div id="bp-stashes" hidden>
+  {% for stash in data["stashes"] %}
+  <div class="bp-stash" data-hash="{{ stash["commit"] }}">
+    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a></div>
+    <div class="bp-stash-body" hidden>
+    <span class="bp-actions"><a href="#" class="bp-doc-op bp-stash-pop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply</a><a href="#" class="bp-doc-op bp-stash-apply-commit" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply &amp; Commit</a><a href="#" class="bp-doc-op bp-stash-rename" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-drop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">drop</a><a href="#" class="bp-doc-op bp-plaid-toggle">Plaid transactions</a>{% if stash["name"] == "ReceiptDrop" %}<a href="#" class="bp-doc-op bp-stash-submit-all" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Submit to Muse</a>{% endif %}</span>
+    <pre class="bp-plaid-panel" hidden></pre>
+    <div class="bp-form bp-stash-rename-form" data-hash="{{ stash["commit"] }}" hidden>
+      <label>Name <input type="text" class="bp-stash-rename-name" value="{{ stash["name"] }}"></label>
+      <div class="bp-stash-rename-reasons">
+        <button type="button" class="bp-doc-op bp-reason" data-prefix="Nn">Needs Name</button>
+        <button type="button" class="bp-doc-op bp-reason" data-prefix="Nr">Needs Receipt</button>
+        <button type="button" class="bp-doc-op bp-reason" data-prefix="Ne">Needs Entry</button>
+        <button type="button" class="bp-doc-op bp-reason" data-prefix="Np">Needs Plaid</button>
+        <button type="button" class="bp-doc-op bp-reason" data-prefix="Rdy">Ready</button>
+      </div>
+      <button type="button" class="bp-submit">Rename</button>
+      <button type="button" class="bp-cancel">Cancel</button>
+    </div>
+    {% for f in stash["files"] %}
+    <div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file bp-stash-file-btn" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">{{ f["status"] }}&nbsp;&nbsp;{{ f["path"] }}</a></div>
+    <pre class="bp-commit-diff" hidden></pre>
+    {% if not f["path"].endswith(".bean") and f["status"] != "D" %}<span class="bp-actions bp-stash-file-actions" hidden><a href="#" class="bp-doc-op bp-stash-file-rename" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-file-delete" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">delete</a>{% if stash["commit"] ~ "|" ~ f["path"] in data["stash_submitted"] %}<span class="bp-meta">submitted</span>{% else %}<a href="#" class="bp-doc-op bp-stash-file-submit" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Submit to Muse</a>{% endif %}{% if data["stashes"] | length > 1 %}<a href="#" class="bp-doc-op bp-stash-file-move" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Move to Stash</a>{% endif %}<a href="#" class="bp-doc-op bp-stash-file-create" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Create Entry</a><a href="file?path={{ f["path"]|urlencode }}&stash={{ stash["commit"] }}&download=1" download class="bp-doc-op bp-stash-file-download">download</a></span>{% endif %}
+    {% if not f["path"].endswith(".bean") and f["status"] != "D" %}
+    <div class="bp-form bp-stash-file-rename-form" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}" hidden>
+      <div class="bp-parts">
+        <label>Entity <select class="bp-part-book">{% if f["path"].startswith("t/") %}<option value="t">t</option>{% endif %}{% for b in data["books"] %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></label>
+        <label>Date <input type="date" class="bp-part-date"></label>
+        <label>Amount <input type="number" class="bp-part-amount" inputmode="decimal" step="0.01" min="0" placeholder="0.00"></label>
+        <label>Payee <input type="text" class="bp-part-payee" list="bp-payees-mb"></label>
+        <label>Narrative <input type="text" class="bp-part-narrative"></label>
+      </div>
+      <label class="bp-path-label">New path</label>
+      <textarea class="bp-stash-file-rename-path" rows="1">{{ f["path"] }}</textarea>
+      <button type="button" class="bp-submit">Rename</button>
+      <button type="button" class="bp-cancel">Cancel</button>
+    </div>
+    {% if data["stashes"] | length > 1 %}
+    <div class="bp-form bp-stash-file-move-form" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}" hidden>
+      <label>Move to <select class="bp-stash-file-move-target">{% for other in data["stashes"] %}{% if other["commit"] != stash["commit"] %}<option value="{{ other["commit"] }}">{{ other["name"] }}</option>{% endif %}{% endfor %}</select></label>
+      <button type="button" class="bp-submit">Move</button>
+      <button type="button" class="bp-cancel">Cancel</button>
+    </div>
+    {% endif %}
+    {% endif %}
+    {% endfor %}
+    {% if not stash["files"] %}<p class="bp-meta">No file changes.</p>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+</div>
