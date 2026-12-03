@@ -5,7 +5,6 @@ export default {
   onExtensionPageLoad(ctx) {
     const statusEl = document.getElementById("md-status");
     const savedEl = document.getElementById("md-saved");
-    const currentEl = document.getElementById("md-current");
     const saveBtn = document.getElementById("md-save");
     const newBtn = document.getElementById("md-new");
     const newName = document.getElementById("md-new-name");
@@ -16,7 +15,6 @@ export default {
     if (
       !(statusEl instanceof HTMLElement) ||
       !(savedEl instanceof HTMLElement) ||
-      !(currentEl instanceof HTMLElement) ||
       !(saveBtn instanceof HTMLButtonElement) ||
       !(newBtn instanceof HTMLButtonElement) ||
       !(newName instanceof HTMLInputElement) ||
@@ -99,7 +97,6 @@ export default {
           currentSha = res.sha256sum;
           loadedSource = res.source;
           editor.value(res.source);
-          currentEl.textContent = res.name;
           savedEl.textContent = "";
           saveBtn.disabled = false;
           say("");
@@ -161,7 +158,6 @@ export default {
       currentSha = "";
       loadedSource = "";
       editor.value("");
-      currentEl.textContent = `${name} (new)`;
       savedEl.textContent = "";
       saveBtn.disabled = false;
       say("");

@@ -17,7 +17,6 @@
   .md-error { color: #a00; font-weight: bold; }
   .md-meta { color: #666; font-size: 13px; }
   #md-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
-  #md-current { font-weight: bold; }
   #md-save { padding: 6px 14px; font-size: 15px; cursor: pointer; }
   #md-new-name { padding: 6px; font-size: 15px; }
   #md-new { padding: 6px 12px; font-size: 15px; cursor: pointer; }
@@ -27,7 +26,6 @@
   #md-files a { display: block; padding: 7px 10px; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
   #md-files li.md-open { border-color: #36c; background: #eef3ff; }
   #md-editor-wrap { flex: 1; min-width: 0; }
-  #md-current { overflow-wrap: anywhere; }
   #md-picker-row { display: none; margin: 8px 0; }
   #md-select { width: 100%; padding: 8px; font-size: 16px; }
   #md-new-row { display: flex; gap: 10px; justify-content: flex-end; margin: 8px 0; }
@@ -59,7 +57,6 @@
 <div id="md-status"></div>
 
 <div id="md-bar">
-  <span id="md-current">No file open</span>
   <button type="button" id="md-save" disabled>Save</button>
   <span class="md-meta" id="md-saved"></span>
   <span class="md-spacer" style="flex: 1"></span>
