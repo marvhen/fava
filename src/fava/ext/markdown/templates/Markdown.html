@@ -31,6 +31,15 @@
   #md-files-toggle { display: none; padding: 6px 12px; font-size: 15px; cursor: pointer; }
   .EasyMDEContainer .CodeMirror { min-height: 480px; }
   .editor-preview, .editor-preview-side { background: #fff; }
+  /* EasyMDE sets no icon color and fava styles every <button>
+     white-on-blue; EasyMDE's transparent button background lets
+     the page show through, leaving white glyphs invisible in
+     light mode. Pin the toolbar glyphs to the color scheme. */
+  .editor-toolbar button { color: #333; }
+  @media (prefers-color-scheme: dark) {
+    .editor-toolbar button { color: #eee; }
+    .editor-toolbar button.active, .editor-toolbar button:hover { color: #333; }
+  }
   @media (max-width: 700px) {
     #md-layout { flex-direction: column; }
     #md-files { width: 100%; max-width: none; max-height: 32vh; overflow-y: auto; }
