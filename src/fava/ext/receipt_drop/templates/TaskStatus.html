@@ -1,0 +1,144 @@
+{% set sync = extension.sync_data() %}
+{% set flow = extension.flow_data() %}
+{% set subs = extension.submissions_data() %}
+{% set status = flow["status"] %}
+
+<h2>Task Status</h2>
+
+<style>
+  :root { color-scheme: light; }
+  #rd-status, #bf-status { margin: 10px 0; min-height: 1.2em; }
+  .ts-error { color: #a00; font-weight: bold; }
+  .ts-meta { color: #666; font-size: 13px; }
+  .ts-box { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+  .ts-box ul { margin: 6px 0; padding-left: 20px; }
+  #rd-run, #bf-run { padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  #bf-phase { padding: 6px; font-size: 15px; }
+</style>
+
+<h3>Receipt Drop</h3>
+
+<div id="rd-status"></div>
+
+<p>
+  <button type="button" id="rd-run"{% if sync["running"] %} disabled{% endif %}>Run Now</button>
+  {% if sync["running"] %}<span class="ts-meta">A sync is running…</span>{% endif %}
+</p>
+
+<div class="ts-box">
+  <b>Last run</b><br>
+  Started: {{ sync["last_start"] or "never" }}{{ sync["last_start_ago"] }}<br>
+  Finished: {{ sync["last_finish"] or "—" }}{{ sync["last_finish_ago"] }}<br>
+  Result: {% if sync["last_result"] == "success" %}success{% else %}{{ sync["last_result"] or "—" }}{% if sync["last_status"] not in ("", "0") %} (exit {{ sync["last_status"] }}){% endif %}{% endif %}<br>
+  Next scheduled run: {{ sync["next_run"] or "every 5 minutes on the timer" }}{% if sync["last_trigger"] %} (last triggered {{ sync["last_trigger"] }}){% endif %}
+  {% if sync["copied"] %}
+  <br>Moved in {{ sync["copied"] | length }} file(s):
+  <ul>
+    {% for f in sync["copied"] %}<li>{{ f["name"] }}{% if f["how"] == "replaced existing" %} (replaced existing){% endif %}</li>{% endfor %}
+  </ul>
+  {% elif sync["nothing_to_transfer"] %}
+  <br>Nothing new to move in.
+  {% endif %}
+  {% if sync["transferred"] %}<br><span class="ts-meta">{{ sync["transferred"] }}</span>{% endif %}
+  {% if sync["errors"] %}
+  <br><span class="ts-error">Errors:</span>
+  <ul>
+    {% for e in sync["errors"] %}<li class="ts-error">{{ e }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+
+<div class="ts-box">
+  <b>In bc/t now ({{ sync["drop_files"] | length }} file(s))</b>
+  {% if sync["drop_files"] %}
+  <ul>
+    {% for f in sync["drop_files"] %}<li>{{ f["name"] }} <span class="ts-meta">— {{ f["size_text"] }}, {{ f["mtime_text"] }}</span></li>{% endfor %}
+  </ul>
+  {% else %}
+  <br>The t folder is empty.
+  {% endif %}
+</div>
+
+{% if sync["drop_stash"] %}
+<div class="ts-box">
+  <b>In the ReceiptDrop stash</b>
+  <ul>
+    {% for f in sync["drop_stash"] %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<h3>Booking Flow</h3>
+
+<div id="bf-status"></div>
+
+<p>
+  <select id="bf-phase"{% if flow["pending"] %} disabled{% endif %}>
+    {% for p in flow["phases"] %}<option value="{{ p["value"] }}"{% if p["value"] == "full" %} selected{% endif %}>{{ p["label"] }}</option>{% endfor %}
+  </select>
+  <button type="button" id="bf-run"{% if flow["pending"] %} disabled{% endif %}>Run Booking Flow</button>
+  {% if flow["pending"] %}<span class="ts-meta">Run requested {{ flow["requested_at"] }}{% if flow["requested_phase_label"] %} ({{ flow["requested_phase_label"] }}){% endif %} — waiting for Muse to pick it up.</span>{% endif %}
+</p>
+
+<div class="ts-box">
+  <b>Last Manual Request:</b> {% if flow["last_request_at"] %}{{ flow["last_request_at"] }}{{ flow["last_request_ago"] }}{% else %}never{% endif %}<br>
+  <b>Last Automatic Check:</b> {% if flow["last_check_at"] %}{{ flow["last_check_at"] }}{{ flow["last_check_ago"] }}{% else %}never{% endif %}
+</div>
+
+{% for run in flow["runs"] %}
+<div class="ts-box">
+  <b>Run {{ run.get("started_at") or run.get("finished_at", "") }}{{ run.get("title_ago", "") }}</b><br>
+  Status: {{ run.get("status_label", run.get("state", "—")) }}<br>
+  {% if run.get("progress") %}Progress: {{ run["progress"] }}{% if run.get("progress_at") %} <span class="ts-meta">updated {{ run["progress_at"] }}{{ run.get("progress_ago", "") }}</span>{% endif %}<br>{% endif %}
+  {% if run.get("summary") %}Notes: {{ run["summary"] }}<br>{% endif %}
+  Request type: {{ run.get("request_type_label", "Manual") }}<br>
+  Phase: {{ run.get("phase_label", "Full pass (inboxes + drop)") }}<br>
+  {% if run.get("elapsed") %}Elapsed Run Time: {{ run["elapsed"] }}<br>{% endif %}
+  {% if run.get("items") %}
+  <ul>
+    {% for item in run["items"] %}<li>{{ item }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endfor %}
+{% if not flow["runs"] %}
+<div class="ts-box">
+  <b>Last run</b><br>
+  No run recorded yet.
+</div>
+{% endif %}
+
+<h3>Submitted to Muse</h3>
+
+{% for sub in subs["pending"] %}
+<div class="ts-box">
+  <b>Submitted {{ sub["submitted_at"] }}{{ sub["submitted_ago"] }}</b><br>
+  Status: Waiting / in progress<br>
+  Branch: {{ sub["branch"] }}<br>
+  {% if sub["files"] %}
+  File{% if sub["files"] | length > 1 %}s{% endif %}{% if sub["together"] %} (submitted together){% endif %}:
+  <ul>
+    {% for f in sub["files"] %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endfor %}
+{% for sub in subs["completed"] %}
+<div class="ts-box">
+  <b>Finished {{ sub["finished_at"] }}{{ sub["finished_ago"] }}</b><br>
+  {% if sub["result"] %}Result: {{ sub["result"] }}<br>{% endif %}
+  Branch: {{ sub["branch"] }}<br>
+  {% if sub["commit"] %}Commit: {{ sub["commit"] }}<br>{% endif %}
+  {% if sub["files"] %}
+  File{% if sub["files"] | length > 1 %}s{% endif %}{% if sub["together"] %} (submitted together){% endif %}:
+  <ul>
+    {% for f in sub["files"] %}<li>{{ f }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endfor %}
+{% if not subs["pending"] and not subs["completed"] %}
+<div class="ts-box">
+  Nothing has been submitted yet.
+</div>
+{% endif %}
