@@ -1,0 +1,59 @@
+{% set data = extension.files_data() %}
+
+<h2>Markdown</h2>
+
+<link rel="stylesheet" href="asset?name=font-awesome.min.css">
+<link rel="stylesheet" href="asset?name=easymde.min.css">
+<style>
+  @font-face {
+    font-family: 'FontAwesome';
+    src: url('asset?name=fontawesome-webfont.woff2') format('woff2'),
+         url('asset?name=fontawesome-webfont.woff') format('woff');
+    font-weight: normal;
+    font-style: normal;
+  }
+  :root { color-scheme: light; }
+  #md-status { margin: 10px 0; min-height: 1.2em; }
+  .md-error { color: #a00; font-weight: bold; }
+  .md-meta { color: #666; font-size: 13px; }
+  #md-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+  #md-current { font-weight: bold; }
+  #md-save { padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  #md-new-name { padding: 6px; font-size: 15px; }
+  #md-new { padding: 6px 12px; font-size: 15px; cursor: pointer; }
+  #md-layout { display: flex; gap: 16px; align-items: flex-start; }
+  #md-files { list-style: none; margin: 0; padding: 0; min-width: 210px; max-width: 260px; }
+  #md-files li { border: 1px solid #ccc; border-radius: 6px; margin-bottom: 6px; }
+  #md-files a { display: block; padding: 7px 10px; text-decoration: none; color: inherit; }
+  #md-files li.md-open { border-color: #36c; background: #eef3ff; }
+  #md-editor-wrap { flex: 1; min-width: 0; }
+  .EasyMDEContainer .CodeMirror { min-height: 480px; }
+  .editor-preview, .editor-preview-side { background: #fff; }
+</style>
+<script src="asset?name=easymde.min.js"></script>
+
+<div id="md-status"></div>
+
+<div id="md-bar">
+  <span id="md-current">No file open</span>
+  <button type="button" id="md-save" disabled>Save</button>
+  <span class="md-meta" id="md-saved"></span>
+  <span style="flex: 1"></span>
+  <input id="md-new-name" type="text" placeholder="new-file.md" size="18">
+  <button type="button" id="md-new">New file</button>
+</div>
+
+<div id="md-layout">
+  <ul id="md-files">
+    {% for file in data["files"] %}
+    <li><a href="#" data-name="{{ file['name'] }}">{{ file['name'] }}<br>
+      <span class="md-meta">{{ file['size_text'] }} &middot; {{ file['mtime_text'] }}</span></a></li>
+    {% endfor %}
+    {% if not data["files"] %}
+    <li style="border: none" class="md-meta">No .md files in this book's folder yet.</li>
+    {% endif %}
+  </ul>
+  <div id="md-editor-wrap">
+    <textarea id="md-text" placeholder="Pick a file on the left, or create a new one."></textarea>
+  </div>
+</div>
