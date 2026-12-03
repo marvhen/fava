@@ -9,7 +9,8 @@ export default {
     const saveBtn = document.getElementById("md-save");
     const newBtn = document.getElementById("md-new");
     const newName = document.getElementById("md-new-name");
-    const toggleBtn = document.getElementById("md-files-toggle");
+    const newRow = document.getElementById("md-new-row");
+    const selectEl = document.getElementById("md-select");
     const listEl = document.getElementById("md-files");
     const textEl = document.getElementById("md-text");
     if (
@@ -19,7 +20,8 @@ export default {
       !(saveBtn instanceof HTMLButtonElement) ||
       !(newBtn instanceof HTMLButtonElement) ||
       !(newName instanceof HTMLInputElement) ||
-      !(toggleBtn instanceof HTMLButtonElement) ||
+      !(newRow instanceof HTMLElement) ||
+      !(selectEl instanceof HTMLSelectElement) ||
       !(listEl instanceof HTMLElement) ||
       !(textEl instanceof HTMLTextAreaElement)
     ) {
@@ -50,19 +52,19 @@ export default {
     let currentSha = "";
     let loadedSource = "";
 
-    // On a phone the file list stacks above the editor; collapse
-    // it once a file is open so the editor gets the screen, and
-    // let the Files button bring it back.
-    const smallScreen = () => window.innerWidth <= 700;
-    const collapseList = () => {
-      if (smallScreen()) {
-        listEl.classList.add("md-collapsed");
+    // The mobile file picker is a dropdown (the card list is
+    // desktop-only). Its last option is <create new file>, which
+    // reveals the name box; picking a file opens it.
+    selectEl.addEventListener("change", () => {
+      const value = selectEl.value;
+      if (value === "__new__") {
+        newRow.classList.add("md-show");
         window.setTimeout(() => editor.codemirror.refresh(), 60);
+        newName.focus();
+      } else if (value) {
+        newRow.classList.remove("md-show");
+        openFile(value);
       }
-    };
-    toggleBtn.addEventListener("click", () => {
-      listEl.classList.toggle("md-collapsed");
-      window.setTimeout(() => editor.codemirror.refresh(), 60);
     });
 
     const dirty = () => currentName !== "" && editor.value() !== loadedSource;
@@ -76,6 +78,10 @@ export default {
             link.dataset.name === currentName,
         );
       });
+      const hasOption = [...selectEl.options].some(
+        (option) => option.value === currentName,
+      );
+      selectEl.value = hasOption ? currentName : "__new__";
     };
 
     const openFile = (name) => {
@@ -98,7 +104,6 @@ export default {
           saveBtn.disabled = false;
           say("");
           markOpen();
-          collapseList();
         })
         .catch(() => say("Could not open that file.", true));
     };
@@ -161,7 +166,6 @@ export default {
       saveBtn.disabled = false;
       say("");
       markOpen();
-      collapseList();
       editor.codemirror.focus();
     });
   },
