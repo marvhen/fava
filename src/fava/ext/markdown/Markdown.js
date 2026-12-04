@@ -103,6 +103,9 @@ export default {
           currentSha = res.sha256sum;
           loadedSource = res.source;
           editor.value(res.source);
+          // Files start out in view (preview) mode; the toolbar
+          // eye button switches back to editing.
+          if (!editor.isPreviewActive()) editor.togglePreview();
           savedEl.textContent = "";
           refreshSave();
           say("");
@@ -164,6 +167,8 @@ export default {
       currentSha = "";
       loadedSource = "";
       editor.value("");
+      // A new file has nothing to view yet: go straight to editing.
+      if (editor.isPreviewActive()) editor.togglePreview();
       savedEl.textContent = "";
       refreshSave();
       say("");
