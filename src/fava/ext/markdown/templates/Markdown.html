@@ -17,7 +17,8 @@
   .md-error { color: #a00; font-weight: bold; }
   .md-meta { color: #666; font-size: 13px; }
   #md-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
-  #md-save { padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  .md-save-btn { padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  .md-save-btn[hidden] { display: none; }
   #md-new-name { padding: 6px; font-size: 15px; }
   #md-new { padding: 6px 12px; font-size: 15px; cursor: pointer; }
   #md-layout { display: flex; gap: 16px; align-items: flex-start; }
@@ -44,7 +45,9 @@
     #md-layout { flex-direction: column; }
     #md-files { display: none; }
     #md-editor-wrap { width: 100%; }
-    #md-picker-row { display: block; }
+    #md-picker-row { display: flex; align-items: center; gap: 10px; }
+    #md-select { flex: 1; width: auto; min-width: 0; }
+    #md-save { display: none; }
     #md-bar .md-spacer { display: none; }
     #md-new-row { display: none; }
     #md-new-row.md-show { display: flex; gap: 10px; width: 100%; }
@@ -57,7 +60,7 @@
 <div id="md-status"></div>
 
 <div id="md-bar">
-  <button type="button" id="md-save" disabled>Save</button>
+  <button type="button" id="md-save" class="md-save-btn" hidden>Save</button>
   <span class="md-meta" id="md-saved"></span>
   <span class="md-spacer" style="flex: 1"></span>
 </div>
@@ -70,6 +73,7 @@
     {% endfor %}
     <option value="__new__">&lt;create new file&gt;</option>
   </select>
+  <button type="button" id="md-save-m" class="md-save-btn" hidden>Save</button>
 </div>
 
 <div id="md-new-row">

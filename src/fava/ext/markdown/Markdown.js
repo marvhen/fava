@@ -6,6 +6,7 @@ export default {
     const statusEl = document.getElementById("md-status");
     const savedEl = document.getElementById("md-saved");
     const saveBtn = document.getElementById("md-save");
+    const saveBtnM = document.getElementById("md-save-m");
     const newBtn = document.getElementById("md-new");
     const newName = document.getElementById("md-new-name");
     const newRow = document.getElementById("md-new-row");
@@ -16,6 +17,7 @@ export default {
       !(statusEl instanceof HTMLElement) ||
       !(savedEl instanceof HTMLElement) ||
       !(saveBtn instanceof HTMLButtonElement) ||
+      !(saveBtnM instanceof HTMLButtonElement) ||
       !(newBtn instanceof HTMLButtonElement) ||
       !(newName instanceof HTMLInputElement) ||
       !(newRow instanceof HTMLElement) ||
@@ -67,6 +69,20 @@ export default {
 
     const dirty = () => currentName !== "" && editor.value() !== loadedSource;
 
+    // Save stays hidden until the open file actually differs
+    // from what was loaded (or is a new file not yet saved);
+    // CodeMirror's change event keeps that current as he types.
+    // There are two Save buttons with one job: the bar one for
+    // desktop, and one beside the mobile dropdown.
+    const saveButtons = [saveBtn, saveBtnM];
+    const refreshSave = () => {
+      const show = currentName !== "" && (dirty() || currentSha === "");
+      saveButtons.forEach((btn) => {
+        btn.hidden = !show;
+      });
+    };
+    editor.codemirror.on("change", refreshSave);
+
     const markOpen = () => {
       listEl.querySelectorAll("li").forEach((li) => {
         const link = li.querySelector("a[data-name]");
@@ -98,7 +114,7 @@ export default {
           loadedSource = res.source;
           editor.value(res.source);
           savedEl.textContent = "";
-          saveBtn.disabled = false;
+          refreshSave();
           say("");
           markOpen();
         })
@@ -113,9 +129,11 @@ export default {
       });
     });
 
-    saveBtn.addEventListener("click", () => {
+    const doSave = () => {
       if (!currentName) return;
-      saveBtn.disabled = true;
+      saveButtons.forEach((btn) => {
+        btn.disabled = true;
+      });
       say("Saving…");
       ctx.api
         .post("save", {
@@ -124,7 +142,9 @@ export default {
           sha256sum: currentSha,
         })
         .then((res) => {
-          saveBtn.disabled = false;
+          saveButtons.forEach((btn) => {
+            btn.disabled = false;
+          });
           if (!res.ok) {
             say(res.error ?? "Save failed.", true);
             return;
@@ -134,13 +154,17 @@ export default {
           loadedSource = editor.value();
           savedEl.textContent = `Saved ${new Date().toLocaleTimeString()}`;
           say("");
+          refreshSave();
           if (wasNew) window.location.reload();
         })
         .catch(() => {
-          saveBtn.disabled = false;
+          saveButtons.forEach((btn) => {
+            btn.disabled = false;
+          });
           say("Save failed.", true);
         });
-    });
+    };
+    saveButtons.forEach((btn) => btn.addEventListener("click", doSave));
 
     newBtn.addEventListener("click", () => {
       let name = newName.value.trim();
@@ -159,7 +183,7 @@ export default {
       loadedSource = "";
       editor.value("");
       savedEl.textContent = "";
-      saveBtn.disabled = false;
+      refreshSave();
       say("");
       markOpen();
       editor.codemirror.focus();
