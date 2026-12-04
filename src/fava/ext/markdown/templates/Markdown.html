@@ -26,7 +26,8 @@
   #md-picker-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
   #md-select { flex: 1; min-width: 0; max-width: 460px; padding: 8px; font-size: 16px; }
   #md-save-m { display: none; }
-  #md-new-row { display: flex; gap: 10px; justify-content: flex-end; margin: 8px 0; }
+  #md-new-row { display: none; }
+  #md-new-row.md-show { display: flex; gap: 10px; margin: 8px 0; }
   .EasyMDEContainer .CodeMirror { min-height: 480px; }
   .editor-preview, .editor-preview-side { background: #fff; }
   /* EasyMDE sets no icon color and fava styles every <button>
@@ -49,8 +50,7 @@
     #md-save-m:not([hidden]) { display: block; }
     #md-save { display: none; }
     #md-bar .md-spacer { display: none; }
-    #md-new-row { display: none; }
-    #md-new-row.md-show { display: flex; gap: 10px; width: 100%; }
+    #md-new-row.md-show { width: 100%; }
     #md-new-name { flex: 1 1 130px; min-width: 0; }
     .EasyMDEContainer .CodeMirror { min-height: 52vh; }
   }
