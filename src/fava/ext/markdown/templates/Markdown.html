@@ -1,6 +1,6 @@
 {% set data = extension.files_data() %}
 
-<h2>Markdown</h2>
+<h2 class="md-title">Markdown</h2>
 
 <link rel="stylesheet" href="asset?name=font-awesome.min.css">
 <link rel="stylesheet" href="asset?name=easymde.min.css">
@@ -42,6 +42,10 @@
     .editor-toolbar button.active, .editor-toolbar button:hover { color: #333; }
   }
   @media (max-width: 700px) {
+    .md-title { margin: 0 0 2px; }
+    #md-status { margin: 0; min-height: 0; }
+    #md-bar { margin: 0; }
+    #md-picker-row { margin-top: 0; }
     #md-layout { flex-direction: column; }
     #md-files { display: none; }
     #md-editor-wrap { width: 100%; }
