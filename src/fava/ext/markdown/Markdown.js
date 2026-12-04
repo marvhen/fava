@@ -11,7 +11,6 @@ export default {
     const newName = document.getElementById("md-new-name");
     const newRow = document.getElementById("md-new-row");
     const selectEl = document.getElementById("md-select");
-    const listEl = document.getElementById("md-files");
     const textEl = document.getElementById("md-text");
     if (
       !(statusEl instanceof HTMLElement) ||
@@ -22,7 +21,6 @@ export default {
       !(newName instanceof HTMLInputElement) ||
       !(newRow instanceof HTMLElement) ||
       !(selectEl instanceof HTMLSelectElement) ||
-      !(listEl instanceof HTMLElement) ||
       !(textEl instanceof HTMLTextAreaElement)
     ) {
       return;
@@ -52,8 +50,8 @@ export default {
     let currentSha = "";
     let loadedSource = "";
 
-    // The mobile file picker is a dropdown (the card list is
-    // desktop-only). Its last option is <create new file>, which
+    // The file picker is a dropdown on desktop and mobile
+    // alike. Its last option is <create new file>, which
     // reveals the name box; picking a file opens it.
     selectEl.addEventListener("change", () => {
       const value = selectEl.value;
@@ -84,14 +82,6 @@ export default {
     editor.codemirror.on("change", refreshSave);
 
     const markOpen = () => {
-      listEl.querySelectorAll("li").forEach((li) => {
-        const link = li.querySelector("a[data-name]");
-        li.classList.toggle(
-          "md-open",
-          link instanceof HTMLAnchorElement &&
-            link.dataset.name === currentName,
-        );
-      });
       const hasOption = [...selectEl.options].some(
         (option) => option.value === currentName,
       );
@@ -120,14 +110,6 @@ export default {
         })
         .catch(() => say("Could not open that file.", true));
     };
-
-    listEl.querySelectorAll("a[data-name]").forEach((link) => {
-      if (!(link instanceof HTMLAnchorElement)) return;
-      link.addEventListener("click", (event) => {
-        event.preventDefault();
-        if (link.dataset.name) openFile(link.dataset.name);
-      });
-    });
 
     const doSave = () => {
       if (!currentName) return;

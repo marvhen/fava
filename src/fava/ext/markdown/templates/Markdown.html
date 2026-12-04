@@ -22,13 +22,10 @@
   #md-new-name { padding: 6px; font-size: 15px; }
   #md-new { padding: 6px 12px; font-size: 15px; cursor: pointer; }
   #md-layout { display: flex; gap: 16px; align-items: flex-start; }
-  #md-files { list-style: none; margin: 0; padding: 0; min-width: 210px; max-width: 260px; }
-  #md-files li { border: 1px solid #ccc; border-radius: 6px; margin-bottom: 6px; }
-  #md-files a { display: block; padding: 7px 10px; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
-  #md-files li.md-open { border-color: #36c; background: #eef3ff; }
   #md-editor-wrap { flex: 1; min-width: 0; }
-  #md-picker-row { display: none; margin: 8px 0; }
-  #md-select { width: 100%; padding: 8px; font-size: 16px; }
+  #md-picker-row { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  #md-select { flex: 1; min-width: 0; max-width: 460px; padding: 8px; font-size: 16px; }
+  #md-save-m { display: none; }
   #md-new-row { display: flex; gap: 10px; justify-content: flex-end; margin: 8px 0; }
   .EasyMDEContainer .CodeMirror { min-height: 480px; }
   .editor-preview, .editor-preview-side { background: #fff; }
@@ -47,10 +44,9 @@
     #md-bar { margin: 0; }
     #md-picker-row { margin-top: 0; }
     #md-layout { flex-direction: column; }
-    #md-files { display: none; }
     #md-editor-wrap { width: 100%; }
-    #md-picker-row { display: flex; align-items: center; gap: 10px; }
-    #md-select { flex: 1; width: auto; min-width: 0; }
+    #md-select { flex: 1; width: auto; min-width: 0; max-width: none; }
+    #md-save-m:not([hidden]) { display: block; }
     #md-save { display: none; }
     #md-bar .md-spacer { display: none; }
     #md-new-row { display: none; }
@@ -86,16 +82,7 @@
 </div>
 
 <div id="md-layout">
-  <ul id="md-files">
-    {% for file in data["files"] %}
-    <li><a href="#" data-name="{{ file['name'] }}">{{ file['name'] }}<br>
-      <span class="md-meta">{{ file['size_text'] }} &middot; {{ file['mtime_text'] }}</span></a></li>
-    {% endfor %}
-    {% if not data["files"] %}
-    <li style="border: none" class="md-meta">No .md files in this book's folder yet.</li>
-    {% endif %}
-  </ul>
   <div id="md-editor-wrap">
-    <textarea id="md-text" placeholder="Pick a file on the left, or create a new one."></textarea>
+    <textarea id="md-text" placeholder="Pick a file from the dropdown, or create a new one."></textarea>
   </div>
 </div>
