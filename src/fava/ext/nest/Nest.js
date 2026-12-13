@@ -13,6 +13,18 @@ export default {
       status.textContent = text;
       status.className = isError ? "bp-error" : "";
     };
+    // A result worth reading after the reload an operation
+    // ends with (commit all lists what it committed) rides
+    // sessionStorage across it, shown once here.
+    try {
+      const flash = sessionStorage.getItem("bp-flash");
+      if (flash) {
+        sessionStorage.removeItem("bp-flash");
+        say(flash);
+      }
+    } catch {
+      // No storage: nothing to restore.
+    }
 
     // Spin the header logo the way fava itself does for slow
     // work (its is_loading store is internal to the router, so
@@ -509,18 +521,21 @@ export default {
           if (!(link instanceof HTMLAnchorElement)) continue;
           link.addEventListener("click", (event) => {
             event.preventDefault();
-            const pre = link.parentElement?.nextElementSibling;
-            if (!(pre instanceof HTMLElement)) return;
             // A document file's rename/delete buttons live
-            // right after its preview and follow its
-            // visibility: they show only while the file is
-            // expanded (Marvin, 2026-11-30).
-            const acts = pre.nextElementSibling;
+            // right before its preview (Marvin, 2026-12-11:
+            // above the pdf or image, not below it) and
+            // follow its visibility: they show only while
+            // the file is expanded (Marvin, 2026-11-30).
+            // Bean and deleted files have no buttons, so
+            // their preview follows the file button directly.
+            const after = link.parentElement?.nextElementSibling;
             const fileActs =
-              acts instanceof HTMLElement &&
-              acts.classList.contains("bp-stash-file-actions")
-                ? acts
+              after instanceof HTMLElement &&
+              after.classList.contains("bp-stash-file-actions")
+                ? after
                 : null;
+            const pre = fileActs ? fileActs.nextElementSibling : after;
+            if (!(pre instanceof HTMLElement)) return;
             if (!pre.hidden) {
               pre.hidden = true;
               if (fileActs) fileActs.hidden = true;
@@ -605,6 +620,60 @@ export default {
               .catch((err) => {
                 pre.textContent = `Preview failed: ${err?.message ?? err}`;
               });
+          });
+        }
+        // Linked documents: a committed file a stash's bean
+        // changes reference by doc-n, previewed inline right
+        // in the stash (Marvin, 2026-12-12) -- no t/ copy in
+        // the stash, no new tab. Preview only: the file is
+        // not part of the stash, so no rename/delete/stage.
+        for (const link of document.querySelectorAll(".bp-linked-doc")) {
+          if (!(link instanceof HTMLAnchorElement)) continue;
+          link.addEventListener("click", (event) => {
+            event.preventDefault();
+            const pre = link.parentElement?.nextElementSibling;
+            if (!(pre instanceof HTMLElement)) return;
+            if (!pre.hidden) {
+              pre.hidden = true;
+              return;
+            }
+            pre.hidden = false;
+            if (pre.dataset.loaded) return;
+            pre.dataset.loaded = "1";
+            const path = link.dataset.path ?? "";
+            const src =
+              `file?path=${encodeURIComponent(path)}&committed=1` + wtq;
+            pre.replaceChildren();
+            if (link.dataset.kind === "pdf") {
+              const embed = document.createElement("embed");
+              embed.className = "bp-media";
+              embed.type = "application/pdf";
+              embed.src = src;
+              pre.appendChild(embed);
+            } else if (link.dataset.kind === "image") {
+              const img = document.createElement("img");
+              img.className = "bp-media";
+              img.alt = path;
+              img.src = src;
+              pre.appendChild(img);
+            } else if (link.dataset.kind === "text") {
+              pre.textContent = "Loading\u2026";
+              fetch(src)
+                .then((res) =>
+                  res.ok ? res.text() : Promise.reject(res.status),
+                )
+                .then((text) => {
+                  pre.textContent = text;
+                })
+                .catch(() => {
+                  pre.textContent = "Preview failed.";
+                });
+            } else {
+              const a = document.createElement("a");
+              a.href = src + "&download=1";
+              a.textContent = "Download the committed file";
+              pre.appendChild(a);
+            }
           });
         }
         // Soft reset: un-commit the chosen commit and every
@@ -746,12 +815,47 @@ export default {
     // files share -- entity and payee -- and keeps each file's name.
     const bulkBar = document.getElementById("bp-bulk");
     const bulkCount = document.getElementById("bp-bulk-count");
+    const bulkStageAll = document.getElementById("bp-bulk-stage-all");
+    const bulkStageSelected = document.getElementById(
+      "bp-bulk-stage-selected",
+    );
+    const bulkStashLink = document.getElementById("bp-bulk-stash");
+    const bulkCommitAll = document.getElementById(
+      "bp-bulk-commit-all",
+    );
+    const bulkCommitForm = bulkBar?.querySelector(
+      ".bp-bulk-commit-form",
+    );
+    const bulkStashForm = bulkBar?.querySelector(".bp-bulk-stash-form");
     const bulkRenameForm = bulkBar?.querySelector(".bp-bulk-rename-form");
     const bulkMoveForm = bulkBar?.querySelector(".bp-bulk-move-form");
-    const hideBulkForms = () => {
+    const hideBulkForms = (includeCommit = true) => {
       if (bulkRenameForm instanceof HTMLElement) bulkRenameForm.hidden = true;
       if (bulkMoveForm instanceof HTMLElement) bulkMoveForm.hidden = true;
+      // The commit-all form ignores the selection, so the
+      // selection-driven refresh below must not close it.
+      if (includeCommit && bulkCommitForm instanceof HTMLElement) {
+        bulkCommitForm.hidden = true;
+      }
     };
+    // The bulk buttons stay hidden until the bulk card is
+    // expanded by tapping its "N selected" head, like the
+    // stash cards' buttons (Marvin, 2026-12-13). Collapsing
+    // hides any open bulk form too; expanding shows only
+    // the buttons, never resurrecting a form.
+    const bulkActions = bulkBar?.querySelector(":scope > .bp-actions");
+    const bulkHead = document.getElementById("bp-bulk-head");
+    bulkHead?.addEventListener("click", () => {
+      if (!(bulkActions instanceof HTMLElement)) return;
+      bulkActions.hidden = !bulkActions.hidden;
+      const chevron = bulkHead.querySelector(".bp-card-chevron");
+      if (chevron) chevron.textContent = bulkActions.hidden ? "▸" : "▾";
+      if (bulkActions.hidden) {
+        hideBulkForms();
+        if (bulkStashForm instanceof HTMLElement)
+          bulkStashForm.hidden = true;
+      }
+    });
     const selectedBoxes = () =>
       [...document.querySelectorAll(".bp-check")].filter(
         (c) => c instanceof HTMLInputElement && c.checked,
@@ -766,7 +870,40 @@ export default {
         bulkBar.classList.toggle("bp-disabled", n < 2);
       }
       if (bulkCount) bulkCount.textContent = `${n} selected`;
-      if (n < 2) hideBulkForms();
+      // Stage all ignores the selection: it is enabled
+      // whenever any unstaged file exists and carries
+      // bp-link-disabled only when the list is empty
+      // (Marvin, 2026-12-10 -- it looked disabled but still
+      // clicked). Stage selected works with one file; the
+      // other bulk operations need two, hence the bar's own
+      // bp-disabled at n < 2, which dims only the gated
+      // links, with exceptions for select all, stage all
+      // and stage selected, the last carrying
+      // bp-link-disabled until n >= 1.
+      bulkStageAll?.classList.toggle(
+        "bp-link-disabled",
+        !document.querySelector("#bp-changes-list .bp-file"),
+      );
+      bulkStageSelected?.classList.toggle("bp-link-disabled", n < 1);
+      // Stash works from the unstaged selection too, one
+      // file enough (Marvin, 2026-12-11: no staging just to
+      // stash); its form stays open at n = 1, unlike the
+      // two-file bulk forms.
+      bulkStashLink?.classList.toggle("bp-link-disabled", n < 1);
+      // Commit all ignores the selection too: enabled
+      // whenever an unstaged TRACKED change exists (status
+      // "?" is untracked, never committed by commit -a).
+      const tracked = [
+        ...document.querySelectorAll("#bp-changes-list .bp-file"),
+      ].some((c) => c.dataset.status !== "?");
+      bulkCommitAll?.classList.toggle("bp-link-disabled", !tracked);
+      if (!tracked && bulkCommitForm instanceof HTMLElement) {
+        bulkCommitForm.hidden = true;
+      }
+      if (n < 1 && bulkStashForm instanceof HTMLElement) {
+        bulkStashForm.hidden = true;
+      }
+      if (n < 2) hideBulkForms(false);
     };
     for (const box of document.querySelectorAll(".bp-check")) {
       box.addEventListener("click", (event) => event.stopPropagation());
@@ -815,6 +952,85 @@ export default {
             say("Staging failed.", true);
           });
       });
+    // Stage selected: exactly the checked files, deleted
+    // ones included -- staging a deletion is the point, and
+    // the stage endpoint's git add -A handles it. Works with
+    // one file selected, unlike the bulk operations further
+    // down, which need two (Marvin, 2026-12-10).
+    document
+      .getElementById("bp-bulk-stage-selected")
+      ?.addEventListener("click", (event) => {
+        event.preventDefault();
+        const paths = selectedPaths();
+        if (!paths.length) return;
+        say(`Staging ${paths.length} files…`);
+        ctx.api
+          .post("stage", { paths })
+          .then((res) => {
+            if (res.ok) {
+              window.location.reload();
+            } else {
+              say(res.error ?? "Staging failed.", true);
+            }
+          })
+          .catch(() => {
+            say("Staging failed.", true);
+          });
+      });
+    // Commit all (Marvin, 2026-12-12): every tracked change,
+    // staged and unstaged together, as one commit -- no
+    // staging first, no confirmation dialog (undoable, like
+    // Apply & Commit). The link opens a form whose message
+    // field is prefilled with the branch name, the picker's
+    // commit convention; blank means the branch name too.
+    // Untracked files are never included.
+    bulkCommitAll?.addEventListener("click", (event) => {
+      event.preventDefault();
+      hideBulkForms();
+      if (bulkCommitForm instanceof HTMLElement) {
+        bulkCommitForm.hidden = false;
+      }
+    });
+    bulkCommitForm
+      ?.querySelector(".bp-cancel")
+      ?.addEventListener("click", () => {
+        if (bulkCommitForm instanceof HTMLElement) {
+          bulkCommitForm.hidden = true;
+        }
+      });
+    bulkCommitForm
+      ?.querySelector(".bp-submit")
+      ?.addEventListener("click", () => {
+        const input = bulkCommitForm.querySelector(
+          ".bp-commit-message",
+        );
+        const message =
+          input instanceof HTMLInputElement ? input.value.trim() : "";
+        say("Committing all tracked changes…");
+        ctx.api
+          .post("commit-all", { message })
+          .then((res) => {
+            if (res.ok) {
+              try {
+                sessionStorage.setItem(
+                  "bp-flash",
+                  `Committed ${res.files} file(s) as ` +
+                    `${String(res.commit).slice(0, 7)} ` +
+                    `("${res.message}") on ${res.branch}: ` +
+                    `${(res.paths ?? []).join(", ")}`,
+                );
+              } catch {
+                // No storage: the reload still shows the result.
+              }
+              window.location.reload();
+            } else {
+              say(res.error ?? "Commit failed.", true);
+            }
+          })
+          .catch(() => {
+            say("Commit failed.", true);
+          });
+      });
     // A delegated refresh for staged selections, bound here
     // with the wiring that is known to run: a staged checkbox
     // change anywhere in the list refreshes the staged tools,
@@ -824,14 +1040,18 @@ export default {
       ?.addEventListener("change", () => refreshStagedBulk());
     // The Stashes section: apply (pop) or drop an entry. The
     // page carries each entry's commit hash, which stays valid
-    // as the stack's numbering shifts.
+    // as the stack's numbering shifts. A null confirmText
+    // skips the confirmation: Apply and Apply & Commit run
+    // straight away (Marvin, 2026-12-10 -- the changes can be
+    // undone, and the dialogs only slow him down); Drop and
+    // Submit-all still ask.
     const stashEntryOp = (cls, endpoint, confirmText, busyText) => {
       for (const link of document.querySelectorAll(cls)) {
         link.addEventListener("click", (event) => {
           event.preventDefault();
           if (!(link instanceof HTMLElement)) return;
           const name = link.dataset.name ?? "";
-          if (!window.confirm(confirmText(name))) return;
+          if (confirmText && !window.confirm(confirmText(name))) return;
           say(busyText);
           ctx.api
             .post(endpoint, { hash: link.dataset.hash ?? "" })
@@ -851,15 +1071,13 @@ export default {
     stashEntryOp(
       ".bp-stash-pop",
       "stash-pop",
-      (name) =>
-        `Apply the stash “${name}” here? It leaves the stash if it applies cleanly.`,
+      null,
       "Applying the stash…",
     );
     stashEntryOp(
       ".bp-stash-apply-commit",
       "stash-apply-commit",
-      (name) =>
-        `Apply the stash “${name}” and commit it on the current branch as one commit named after the stash, without its reason code? If the apply or the commit fails, everything is put back and the stash stays.`,
+      null,
       "Applying and committing the stash…",
     );
     stashEntryOp(
@@ -1091,6 +1309,441 @@ export default {
         );
       });
     }
+    // Send to Muse (Marvin, 2026-12-11): type what needs
+    // doing right where he is looking and the message goes
+    // to Muse through the file-submit queue with the
+    // context captured (stash name/hash, path, page URL;
+    // the server adds book, branch, and a bean file's entry
+    // diff). No confirmation dialog. For a stash the
+    // controls live at the top of its message-log box
+    // (Marvin, 2026-12-12: no separate Send to Muse button
+    // in the stash action row; tap the latest message to
+    // expand the box: messages oldest to newest, controls
+    // after the last message).
+    // (Marvin, 2026-12-12: file cards have no Send to
+    // Muse buttons; the stash message box is the way.)
+    // The textbox is never focused
+    // programmatically (Marvin, 2026-12-12: expanding the
+    // box must not select it / summon the keyboard).
+    const updateStashLog = (card, log) => {
+      if (!card || !log) return;
+      const logEl = card.querySelector(".bp-stash-log");
+      if (!logEl) return;
+      // Message rows replicate the file-name rows' markup
+      // chain exactly (see Nest.html comment): rebuild
+      // them the same way, never plain text.
+      const latestLink = logEl.querySelector(
+        ".bp-stash-log-latest .bp-stash-log-msg",
+      );
+      if (latestLink) latestLink.textContent = log.latest ?? "";
+      const entries = logEl.querySelector(
+        ".bp-stash-log-entries",
+      );
+      if (entries) {
+        entries.replaceChildren(
+          ...(log.entries ?? []).map((entry) => {
+            const row = document.createElement("div");
+            row.className = "bp-commit-files";
+            const a = document.createElement("a");
+            a.href = "#";
+            a.className =
+              "bp-doc-op bp-stash-file-btn bp-stash-log-msg";
+            a.textContent = entry;
+            row.append(a);
+            return row;
+          }),
+        );
+      }
+    };
+    // Re-sort the stash cards into revolving-door queue
+    // order in place (Marvin, 2026-12-13): after a message
+    // send the stash's activity is newest, so it belongs at
+    // the bottom -- asynchronously, no page reload. The
+    // existing card elements are moved, never re-rendered,
+    // so expanded cards, typed text, and scroll position
+    // survive; only the order changes. The stash-target
+    // dropdowns follow the same order, keeping their
+    // selections. Cards the server no longer lists (or
+    // stashes created since the page loaded) are left where
+    // they are at the end; the next full load reconciles.
+    const reloadStashOrder = () =>
+      ctx.api.get("stash_order", {}).then((res) => {
+        if (!res.ok || !Array.isArray(res.order)) {
+          throw new Error(res.error ?? "stash order failed");
+        }
+        const rank = new Map(
+          res.order.map((hash, index) => [hash, index]),
+        );
+        const byRank = (hashOf) => (a, b) =>
+          (rank.get(hashOf(a)) ?? res.order.length) -
+          (rank.get(hashOf(b)) ?? res.order.length);
+        const list = document.getElementById("bp-stashes");
+        if (list) {
+          const cards = [...list.querySelectorAll(".bp-stash")];
+          cards.sort(byRank((card) => card.dataset.hash ?? ""));
+          for (const card of cards) list.append(card);
+        }
+        for (const select of document.querySelectorAll(
+          ".bp-stash-target, .bp-stash-file-move-target",
+        )) {
+          if (!(select instanceof HTMLSelectElement)) continue;
+          const options = [...select.options].filter(
+            (option) => option.value,
+          );
+          if (options.length < 2) continue;
+          const selected = select.value;
+          options.sort(byRank((option) => option.value));
+          for (const option of options) select.append(option);
+          select.value = selected;
+        }
+      });
+    const buildMessageControls = (context, onSent) => {
+      const wrap = document.createElement("div");
+      wrap.className = "bp-message-controls";
+      const textarea = document.createElement("textarea");
+      textarea.rows = 4;
+      textarea.placeholder = "What do you need done?";
+      // Quick fill (Marvin, 2026-12-11): a dropdown of
+      // canned messages; picking one drops its text into
+      // the box (appending to what's there, so fills can
+      // combine) for him to edit before sending -- nothing
+      // sends on its own. The list is configurable: "Edit
+      // quick fills" opens an inline editor (one message
+      // per line) backed by a plain-text file on mhm.
+      const quickRow = document.createElement("div");
+      const quickSelect = document.createElement("select");
+      quickSelect.className = "bp-quick-fill";
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Quick fill…";
+      quickSelect.append(placeholder);
+      const editLink = document.createElement("a");
+      editLink.href = "#";
+      editLink.className = "bp-quick-fill-edit";
+      editLink.textContent = "Edit quick fills";
+      quickRow.append(quickSelect, " ", editLink);
+      const editor = document.createElement("div");
+      editor.className = "bp-quick-fill-editor";
+      editor.hidden = true;
+      const editorHint = document.createElement("div");
+      editorHint.className = "bp-meta";
+      const editorText = document.createElement("textarea");
+      editorText.rows = 8;
+      const editorSave = document.createElement("button");
+      editorSave.type = "button";
+      editorSave.className = "bp-submit";
+      editorSave.textContent = "Save quick fills";
+      const editorCancel = document.createElement("button");
+      editorCancel.type = "button";
+      editorCancel.className = "bp-cancel";
+      editorCancel.textContent = "Cancel";
+      editor.append(editorHint, editorText, editorSave, editorCancel);
+      let quickMessages = [];
+      let quickPath = "";
+      const fillDropdown = () => {
+        quickSelect.replaceChildren(placeholder);
+        for (const message of quickMessages) {
+          const option = document.createElement("option");
+          option.value = message;
+          option.textContent = message;
+          quickSelect.append(option);
+        }
+        quickSelect.value = "";
+      };
+      ctx.api
+        .get("quick_fill", {})
+        .then((res) => {
+          if (res.ok) {
+            quickMessages = res.messages ?? [];
+            quickPath = res.path ?? "";
+            fillDropdown();
+          }
+        })
+        .catch(() => {});
+      quickSelect.addEventListener("change", () => {
+        const fill = quickSelect.value;
+        quickSelect.value = "";
+        if (!fill) return;
+        const existing = textarea.value;
+        textarea.value = !existing.trim()
+          ? fill
+          : existing + (/\s$/.test(existing) ? "" : " ") + fill;
+      });
+      editLink.addEventListener("click", (e) => {
+        e.preventDefault();
+        editorHint.textContent =
+          "One message per line. Saved to " +
+          (quickPath || "the quick fill file on mhm") +
+          " — edit it there directly if you prefer.";
+        editorText.value = quickMessages.join("\n");
+        editor.hidden = false;
+      });
+      editorCancel.addEventListener("click", () => {
+        editor.hidden = true;
+      });
+      editorSave.addEventListener("click", () => {
+        editorSave.disabled = true;
+        ctx.api
+          .post("quick-fill-save", { text: editorText.value })
+          .then((res) => {
+            editorSave.disabled = false;
+            if (res.ok) {
+              quickMessages = res.messages ?? [];
+              quickPath = res.path ?? quickPath;
+              fillDropdown();
+              editor.hidden = true;
+              say("Quick fills saved");
+            } else {
+              say(res.error ?? "Saving quick fills failed.", true);
+            }
+          })
+          .catch(() => {
+            editorSave.disabled = false;
+            say("Saving quick fills failed.", true);
+          });
+      });
+      const sendBtn = document.createElement("button");
+      sendBtn.type = "button";
+      sendBtn.className = "bp-submit";
+      sendBtn.textContent = "Send";
+      sendBtn.addEventListener("click", () => {
+        const message = textarea.value;
+        if (!message.trim()) {
+          say("Type a message first.", true);
+          return;
+        }
+        sendBtn.disabled = true;
+        ctx.api
+          .post("send-to-Muse", {
+            message,
+            context: { ...context, page_url: window.location.href },
+          })
+          .then((res) => {
+            sendBtn.disabled = false;
+            if (res.ok) {
+              textarea.value = "";
+              say("Sent to Muse");
+              onSent?.(res);
+            } else {
+              say(res.error ?? "Sending to Muse failed.", true);
+            }
+          })
+          .catch(() => {
+            sendBtn.disabled = false;
+            say("Sending to Muse failed.", true);
+          });
+      });
+      wrap.append(quickRow, textarea, editor, sendBtn);
+      return wrap;
+    };
+    // Stash message box: collapsed it shows only the
+    // latest message; expanded it lists messages oldest
+    // to newest with the controls after the last message
+    // (Marvin, 2026-12-12), built lazily on first expand
+    // so quick fills are fetched once per box actually
+    // opened, not once per stash on the page. The latest
+    // row hides while open so it is not duplicated;
+    // tapping a message row in the thread collapses it.
+    // After sending, the box collapses showing the added
+    // message as the latest (Marvin, 2026-12-12). Plain
+    // divs, not
+    // details/summary: message rows replicate the
+    // file-name rows' markup chain (see Nest.html).
+    for (const logEl of document.querySelectorAll(".bp-stash-log")) {
+      const latest = logEl.querySelector(".bp-stash-log-latest");
+      const thread = logEl.querySelector(".bp-stash-log-thread");
+      if (!latest || !thread) continue;
+      let built = false;
+      const setOpen = (open) => {
+        latest.hidden = open;
+        thread.hidden = !open;
+        if (!open || built) return;
+        built = true;
+        const controls = logEl.querySelector(
+          ".bp-stash-log-controls",
+        );
+        if (!controls) return;
+        const card = logEl.closest(".bp-stash");
+        controls.append(
+          buildMessageControls(
+            {
+              source: "stash",
+              stash: logEl.dataset.hash ?? "",
+              stash_name: logEl.dataset.name ?? "",
+            },
+            (res) => {
+              updateStashLog(card, res.log);
+              setOpen(false);
+              // The send touched the stash, so it goes to
+              // the bottom of the queue now, not on the next
+              // page load (Marvin, 2026-12-13). A failed
+              // re-sort leaves the collapsed added message
+              // as it is; only the order is stale.
+              reloadStashOrder().catch(() => {
+                say(
+                  "Sent to Muse — the stash list did not " +
+                    "re-sort; reload to see the new order.",
+                  true,
+                );
+              });
+            },
+          ),
+        );
+      };
+      latest.addEventListener("click", (event) => {
+        event.preventDefault();
+        setOpen(true);
+      });
+      logEl
+        .querySelector(".bp-stash-log-entries")
+        ?.addEventListener("click", (event) => {
+          event.preventDefault();
+          if (window.getSelection()?.toString()) return;
+          setOpen(false);
+        });
+    }
+    // Stash links (Marvin, 2026-12-11): external links in
+    // each stash's action row. The server renders them (a
+    // match-pattern hit prominent, all of them in the
+    // expandable Links menu); this wires the menu's "Edit
+    // links" editor, backed by a plain-text file on mhm
+    // (label | url | match per line), and re-renders every
+    // stash's links in place after a save -- no reload.
+    // Anchors stay plain <a href> opening in a new tab,
+    // styled like the neighboring action buttons
+    // (Marvin, 2026-12-11).
+    const buildStashLinks = (stashName, links) => {
+      const wrap = document.createElement("span");
+      wrap.className = "bp-stash-links";
+      for (const link of links) {
+        let prominent = false;
+        if (link.match) {
+          try {
+            prominent = new RegExp(link.match, "i").test(
+              stashName,
+            );
+          } catch {
+            prominent = false;
+          }
+        }
+        if (!prominent) continue;
+        const a = document.createElement("a");
+        a.href = link.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.className = "bp-doc-op bp-stash-link-prominent";
+        a.textContent = link.label;
+        wrap.append(a);
+      }
+      const menu = document.createElement("details");
+      menu.className = "bp-links-menu";
+      const summary = document.createElement("summary");
+      summary.textContent = "Links";
+      const panel = document.createElement("span");
+      panel.className = "bp-links-panel";
+      for (const link of links) {
+        const a = document.createElement("a");
+        a.href = link.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.className = "bp-doc-op bp-stash-link";
+        a.textContent = link.label;
+        panel.append(a);
+      }
+      const edit = document.createElement("a");
+      edit.href = "#";
+      edit.className = "bp-doc-op bp-links-edit";
+      edit.textContent = "Edit links";
+      panel.append(edit);
+      menu.append(summary, panel);
+      wrap.append(menu);
+      return wrap;
+    };
+    document.addEventListener("click", (event) => {
+      const editLink = event.target.closest?.(".bp-links-edit");
+      if (!editLink) return;
+      event.preventDefault();
+      document
+        .querySelectorAll(".bp-links-editor-form")
+        .forEach((f) => f.remove());
+      const form = document.createElement("div");
+      form.className = "bp-form bp-links-editor-form";
+      const hint = document.createElement("div");
+      hint.className = "bp-meta";
+      hint.textContent =
+        "One link per line: label | url | match. Match is a " +
+        "pattern tested against the stash name; a hit shows " +
+        "the link prominently in that stash. Blank match = " +
+        "Links menu only.";
+      const text = document.createElement("textarea");
+      text.rows = 6;
+      text.className = "bp-links-editor-text";
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "bp-submit";
+      saveBtn.textContent = "Save links";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "bp-cancel";
+      cancelBtn.textContent = "Cancel";
+      form.append(hint, text, saveBtn, cancelBtn);
+      const actions = editLink.closest(".bp-actions");
+      (actions ?? editLink).after(form);
+      let linksPath = "";
+      ctx.api
+        .get("stash_links", {})
+        .then((res) => {
+          if (!res.ok) return;
+          linksPath = res.path ?? "";
+          if (linksPath) {
+            hint.textContent +=
+              " Saved to " +
+              linksPath +
+              " — edit it there directly if you prefer.";
+          }
+          text.value = (res.links ?? [])
+            .map((l) =>
+              l.match
+                ? `${l.label} | ${l.url} | ${l.match}`
+                : `${l.label} | ${l.url}`,
+            )
+            .join("\n");
+        })
+        .catch(() => {});
+      text.focus();
+      cancelBtn.addEventListener("click", () => form.remove());
+      saveBtn.addEventListener("click", () => {
+        saveBtn.disabled = true;
+        ctx.api
+          .post("stash-links-save", { text: text.value })
+          .then((res) => {
+            saveBtn.disabled = false;
+            if (!res.ok) {
+              say(res.error ?? "Saving links failed.", true);
+              return;
+            }
+            for (const card of document.querySelectorAll(
+              ".bp-stash",
+            )) {
+              const old = card.querySelector(".bp-stash-links");
+              if (old) {
+                old.replaceWith(
+                  buildStashLinks(
+                    card.dataset.name ?? "",
+                    res.links ?? [],
+                  ),
+                );
+              }
+            }
+            form.remove();
+            say("Links saved");
+          })
+          .catch(() => {
+            saveBtn.disabled = false;
+            say("Saving links failed.", true);
+          });
+      });
+    });
     // Create an entry for a stashed document, inside the
     // stash: the Part-by-Part Editor opens in create mode
     // seeded from the file's name, and saving files the
@@ -1435,6 +2088,31 @@ export default {
       box.addEventListener("change", refreshStagedBulk);
     }
     refreshStagedBulk();
+    // The staged tools' buttons stay hidden until the card
+    // is expanded by tapping its "N selected" head, like
+    // the bulk bar and the stash cards (Marvin,
+    // 2026-12-13). Collapsing also hides the stash form,
+    // which lives just below the tools card.
+    const stagedToolsHead = document.getElementById(
+      "bp-staged-tools-head",
+    );
+    const stagedToolsActions = document.querySelector(
+      ".bp-staged-tools-actions",
+    );
+    stagedToolsHead?.addEventListener("click", () => {
+      if (!(stagedToolsActions instanceof HTMLElement)) return;
+      stagedToolsActions.hidden = !stagedToolsActions.hidden;
+      const chevron =
+        stagedToolsHead.querySelector(".bp-card-chevron");
+      if (chevron)
+        chevron.textContent = stagedToolsActions.hidden ? "▸" : "▾";
+      if (
+        stagedToolsActions.hidden &&
+        stagedStashForm instanceof HTMLElement
+      ) {
+        stagedStashForm.hidden = true;
+      }
+    });
     document
       .getElementById("bp-staged-select-all")
       ?.addEventListener("click", (event) => {
@@ -1446,137 +2124,150 @@ export default {
         for (const b of all) b.checked = target;
         refreshStagedBulk();
       });
-    // The stash form lives in this section (Marvin,
-    // 2026-11-30): it stashes the staged changes of the
-    // selected files, nothing else. A reason button composes
-    // the name as "<code> <amount> <payee>", the amount and
-    // payee read from the first selected file whose name
-    // carries them (the usual document naming); the box stays
-    // editable for the exceptions, and Stash / Cancel close
-    // it.
-    // The stash form's target: <new stash> by default, or an
-    // existing stash to add the files to -- in which case the
-    // name controls are not needed and hide, and the submit
-    // button reads Add (Marvin, 2026-11-30).
-    const stashTargetSelect =
-      stagedStashForm?.querySelector(".bp-stash-target");
-    const stashNameControls = stagedStashForm
-      ? [...stagedStashForm.querySelectorAll(".bp-stash-name-controls")]
-      : [];
-    const refreshStashTarget = () => {
-      const existing =
-        stashTargetSelect instanceof HTMLSelectElement &&
-        stashTargetSelect.value !== "";
-      for (const el of stashNameControls) {
-        if (el instanceof HTMLElement) el.hidden = existing;
-      }
-      const submitBtn = stagedStashForm?.querySelector(".bp-submit");
-      if (submitBtn) submitBtn.textContent = existing ? "Add" : "Stash";
-    };
-    stashTargetSelect?.addEventListener("change", refreshStashTarget);
-    const stashNameInput = stagedStashForm?.querySelector(".bp-stash-name");
-    const stashSuggestion = (prefix) => {
-      let amount = "";
-      let payee = "";
-      for (const path of stagedSelectedPaths()) {
-        const base = path.split("/").pop() ?? "";
-        const m = base.match(/_\$([0-9][0-9,]*(?:\.[0-9]{2})?)_([^_]+)_/);
-        if (m) {
-          amount = m[1];
-          payee = m[2];
-          break;
+    // The stash form (Marvin, 2026-11-30): it stashes the
+    // selected files' changes, nothing else. A reason button
+    // composes the name as "<code> <amount> <payee>", the
+    // amount and payee read from the first selected file
+    // whose name carries them (the usual document naming);
+    // the box stays editable for the exceptions, and Stash /
+    // Cancel close it. The target dropdown defaults to <new
+    // stash>, or an existing stash to add the files to -- in
+    // which case the name controls hide and the submit button
+    // reads Add. The same form serves the staged section
+    // (staged layer) and the unstaged bulk bar (working-tree
+    // content, unstaged: true -- Marvin, 2026-12-11: no
+    // staging just to stash).
+    const wireStashForm = (form, getPaths, unstaged) => {
+      if (!form) return;
+      const targetSelect = form.querySelector(".bp-stash-target");
+      const nameControls = [
+        ...form.querySelectorAll(".bp-stash-name-controls"),
+      ];
+      const nameInput = form.querySelector(".bp-stash-name");
+      const refreshTarget = () => {
+        const existing =
+          targetSelect instanceof HTMLSelectElement &&
+          targetSelect.value !== "";
+        for (const el of nameControls) {
+          if (el instanceof HTMLElement) el.hidden = existing;
         }
-      }
-      return [prefix, amount, payee].filter(Boolean).join(" ");
-    };
-    const submitStash = () => {
-      const paths = stagedSelectedPaths();
-      if (!paths.length) return;
-      const target =
-        stashTargetSelect instanceof HTMLSelectElement
-          ? stashTargetSelect.value
-          : "";
-      if (target) {
-        say(`Adding ${paths.length} file(s) to the stash…`);
+        const submitBtn = form.querySelector(".bp-submit");
+        if (submitBtn) submitBtn.textContent = existing ? "Add" : "Stash";
+      };
+      targetSelect?.addEventListener("change", refreshTarget);
+      const suggestion = (prefix) => {
+        let amount = "";
+        let payee = "";
+        for (const path of getPaths()) {
+          const base = path.split("/").pop() ?? "";
+          const m = base.match(/_\$([0-9][0-9,]*(?:\.[0-9]{2})?)_([^_]+)_/);
+          if (m) {
+            amount = m[1];
+            payee = m[2];
+            break;
+          }
+        }
+        return [prefix, amount, payee].filter(Boolean).join(" ");
+      };
+      const submit = () => {
+        const paths = getPaths();
+        if (!paths.length) return;
+        const target =
+          targetSelect instanceof HTMLSelectElement
+            ? targetSelect.value
+            : "";
+        if (target) {
+          say(`Adding ${paths.length} file(s) to the stash…`);
+          ctx.api
+            .post("stash-add", { paths, target, unstaged })
+            .then((res) => {
+              if (res.ok) {
+                window.location.reload();
+              } else {
+                say(res.error ?? "Adding to the stash failed.", true);
+              }
+            })
+            .catch(() => {
+              say("Adding to the stash failed.", true);
+            });
+          return;
+        }
+        const name =
+          nameInput instanceof HTMLInputElement
+            ? nameInput.value.trim()
+            : "";
+        if (!name) {
+          say("A stash name is required.", true);
+          return;
+        }
+        say(`Stashing ${paths.length} file(s)…`);
         ctx.api
-          .post("stash-add", { paths, target })
+          .post("stash-selected", { paths, name, unstaged })
           .then((res) => {
             if (res.ok) {
               window.location.reload();
             } else {
-              say(res.error ?? "Adding to the stash failed.", true);
+              say(res.error ?? "Stash failed.", true);
             }
           })
           .catch(() => {
-            say("Adding to the stash failed.", true);
+            say("Stash failed.", true);
           });
-        return;
-      }
-      const name =
-        stashNameInput instanceof HTMLInputElement
-          ? stashNameInput.value.trim()
-          : "";
-      if (!name) {
-        say("A stash name is required.", true);
-        return;
-      }
-      say(`Stashing ${paths.length} file(s)…`);
-      ctx.api
-        .post("stash-selected", { paths, name })
-        .then((res) => {
-          if (res.ok) {
-            window.location.reload();
-          } else {
-            say(res.error ?? "Stash failed.", true);
+      };
+      for (const btn of form.querySelectorAll(".bp-reason")) {
+        btn.addEventListener("click", () => {
+          if (
+            btn instanceof HTMLElement &&
+            nameInput instanceof HTMLInputElement
+          ) {
+            nameInput.value = suggestion(btn.dataset.prefix ?? "");
+            nameInput.focus();
           }
-        })
-        .catch(() => {
-          say("Stash failed.", true);
         });
+      }
+      form.querySelector(".bp-submit")?.addEventListener("click", submit);
+      form.querySelector(".bp-cancel")?.addEventListener("click", () => {
+        if (form instanceof HTMLElement) form.hidden = true;
+      });
+      nameInput?.addEventListener("keydown", (event) => {
+        if (event instanceof KeyboardEvent && event.key === "Enter") {
+          event.preventDefault();
+          submit();
+        }
+      });
+      return { targetSelect, nameInput, refreshTarget };
     };
+    const openStashForm = (form, wired) => {
+      if (form instanceof HTMLElement) {
+        form.hidden = false;
+        if (wired?.targetSelect instanceof HTMLSelectElement)
+          wired.targetSelect.value = "";
+        wired?.refreshTarget();
+        if (wired?.nameInput instanceof HTMLInputElement)
+          wired.nameInput.focus();
+      }
+    };
+    const stagedStashWired = wireStashForm(
+      stagedStashForm,
+      stagedSelectedPaths,
+      false,
+    );
     document
       .getElementById("bp-staged-stash-link")
       ?.addEventListener("click", (event) => {
         event.preventDefault();
         if (!stagedSelectedPaths().length) return;
-        if (stagedStashForm instanceof HTMLElement) {
-          stagedStashForm.hidden = false;
-          if (stashTargetSelect instanceof HTMLSelectElement)
-            stashTargetSelect.value = "";
-          refreshStashTarget();
-          if (stashNameInput instanceof HTMLInputElement)
-            stashNameInput.focus();
-        }
+        openStashForm(stagedStashForm, stagedStashWired);
       });
-    if (stagedStashForm) {
-      for (const btn of stagedStashForm.querySelectorAll(".bp-reason")) {
-        btn.addEventListener("click", () => {
-          if (
-            btn instanceof HTMLElement &&
-            stashNameInput instanceof HTMLInputElement
-          ) {
-            stashNameInput.value = stashSuggestion(
-              btn.dataset.prefix ?? "",
-            );
-            stashNameInput.focus();
-          }
-        });
-      }
-    }
-    stagedStashForm
-      ?.querySelector(".bp-submit")
-      ?.addEventListener("click", submitStash);
-    stagedStashForm
-      ?.querySelector(".bp-cancel")
-      ?.addEventListener("click", () => {
-        if (stagedStashForm instanceof HTMLElement)
-          stagedStashForm.hidden = true;
-      });
-    stashNameInput?.addEventListener("keydown", (event) => {
-      if (event instanceof KeyboardEvent && event.key === "Enter") {
-        event.preventDefault();
-        submitStash();
-      }
+    const bulkStashWired = wireStashForm(
+      bulkStashForm,
+      selectedPaths,
+      true,
+    );
+    bulkStashLink?.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (!selectedPaths().length) return;
+      openStashForm(bulkStashForm, bulkStashWired);
     });
     document
       .getElementById("bp-bulk-unstage")
@@ -3625,6 +4316,16 @@ export default {
       // Submit and Cancel buttons. On success the page reloads.
       const renameForm = file.querySelector(".bp-rename-form");
       const moveForm = file.querySelector(".bp-move-form");
+      // Every unstaged card carries its own stash button and
+      // form (.bean cards 2026-12-12, since they have no bulk
+      // checkbox; all unstaged files 2026-12-13, so one file
+      // can be stashed without selecting it in the bulk bar).
+      // Same form and endpoint as the bulk bar, working-tree
+      // content (unstaged: true), this file only.
+      const fileStashForm = file.querySelector(".bp-file-stash-form");
+      const fileStashWired = fileStashForm
+        ? wireStashForm(fileStashForm, () => [path], true)
+        : null;
       // Like BranchReview's comment box: iOS Safari has no textarea
       // resize handle, so grow the rename box to fit the (possibly
       // wrapped) path as it is shown and edited.
@@ -3633,9 +4334,23 @@ export default {
         ta.style.height = `${ta.scrollHeight + 2}px`;
       };
       const entryPanel = file.querySelector(".bp-entry-panel");
+      // The card's action buttons stay hidden until the card
+      // is expanded (the same tap that opens the preview),
+      // like the stash cards' buttons (Marvin, 2026-12-13).
+      // Collapsing hides the buttons and any open form.
+      const cardActions = head.querySelector(".bp-actions");
+      const cardChevron = head.querySelector(".bp-card-chevron");
+      const setCardOpen = (open) => {
+        if (cardActions instanceof HTMLElement)
+          cardActions.hidden = !open;
+        if (cardChevron) cardChevron.textContent = open ? "▾" : "▸";
+        if (!open) hideForms();
+      };
       const hideForms = () => {
         if (renameForm instanceof HTMLElement) renameForm.hidden = true;
         if (moveForm instanceof HTMLElement) moveForm.hidden = true;
+        if (fileStashForm instanceof HTMLElement)
+          fileStashForm.hidden = true;
         if (entryPanel instanceof HTMLElement) entryPanel.hidden = true;
       };
       // "add to entry": list the branch's changed entries in
@@ -4020,6 +4735,9 @@ export default {
             ) {
               runFileOp("file-submit", { path }, `Submitting ${path}…`);
             }
+          } else if (act === "stash") {
+            hideForms();
+            openStashForm(fileStashForm, fileStashWired);
           } else if (act === "stage") {
             runFileOp("stage", { paths: [path] }, `Staging ${path}…`);
           } else if (act === "unstage") {
@@ -4081,9 +4799,11 @@ export default {
         head.addEventListener("click", () => {
           if (!media.hidden) {
             media.hidden = true;
+            setCardOpen(false);
             return;
           }
           media.hidden = false;
+          setCardOpen(true);
           if (!media.getAttribute("src")) {
             media.setAttribute(
               "src",
@@ -4099,6 +4819,7 @@ export default {
         if (!(box instanceof HTMLElement)) continue;
         head.addEventListener("click", () => {
           box.hidden = !box.hidden;
+          setCardOpen(!box.hidden);
         });
         continue;
       }
@@ -4107,9 +4828,11 @@ export default {
       head.addEventListener("click", () => {
         if (!pre.hidden) {
           pre.hidden = true;
+          setCardOpen(false);
           return;
         }
         pre.hidden = false;
+        setCardOpen(true);
         if (pre.dataset.loaded) return;
         pre.textContent = "Loading…";
         ctx.api

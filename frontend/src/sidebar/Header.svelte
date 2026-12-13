@@ -13,7 +13,7 @@
   let other_ledgers = $derived($ledger_data.other_ledgers);
   let has_dropdown = $derived(other_ledgers.length);
 
-  // The books' current branch, from the Inbound
+  // The books' current branch, from the Nest
   // extension: shown as a plain link before the book title,
   // with a dropdown to switch branches, like the book title's.
   let branch = $state("");
@@ -27,9 +27,9 @@
   function refresh_branch() {
     const segment = window.location.pathname.split("/")[1] || "";
     const bases: string[] = [];
-    if (segment) bases.push(`/${segment}/extension/Inbound/`);
-    if (!bases.includes("/branch-review/extension/Inbound/")) {
-      bases.push("/branch-review/extension/Inbound/");
+    if (segment) bases.push(`/${segment}/extension/Nest/`);
+    if (!bases.includes("/branch-review/extension/Nest/")) {
+      bases.push("/branch-review/extension/Nest/");
     }
     const attempt = (idx: number): Promise<void> => {
       if (idx >= bases.length) return Promise.resolve();
@@ -209,7 +209,7 @@
               </li>
             {/if}
             <li>
-              <a href={branch_url}>Inbound…</a>
+              <a href={branch_url}>Nest…</a>
             </li>
           </ul>
         </div>

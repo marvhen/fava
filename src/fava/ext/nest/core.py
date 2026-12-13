@@ -1,7 +1,7 @@
 """Shared branch operations for the bc repository.
 
 This module is the single implementation of Marvin's branch rules
-(2026-11-26). It is used by the Inbound fava extension and by
+(2026-11-26). It is used by the Nest fava extension and by
 Muse's staging scripts (through the command-line interface at the
 bottom), so the two can never drift apart.
 
@@ -61,10 +61,18 @@ class BranchError(Exception):
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    # errors="replace": git's output is not guaranteed UTF-8.
+    # It quotes file content back -- e.g. git apply's
+    # trailing-whitespace warnings echo the offending lines,
+    # and a PDF git treats as text carries binary JPEG lines
+    # (Booking Amazon 175.92, 2026-12-13: strict decoding
+    # crashed `stash pop --index` before the entry-by-entry
+    # fallback could run, surfacing as "operation failed").
     res = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
+        errors="replace",
     )
     if check and res.returncode != 0:
         raise BranchError(
@@ -102,7 +110,14 @@ def current_branch(repo: Path) -> str:
 
 
 def is_dirty(repo: Path) -> bool:
-    return bool(_git(repo, "status", "--porcelain").stdout.strip())
+    out = _git(
+        repo, "status", "--porcelain", "--untracked-files=all"
+    ).stdout
+    for line in out.splitlines():
+        path = line[3:].strip().strip('"')
+        if path and not _is_stash_log_path(path):
+            return True
+    return False
 
 
 def _git_dir(repo: Path) -> Path:
@@ -479,7 +494,7 @@ def _smart_pop(repo: Path, selector: str) -> bool:
         if target.is_file():
             have = subprocess.run(
                 ["git", "-C", str(repo), "hash-object", str(target)],
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
             ).stdout.strip()
             if have != blob:
                 return False
@@ -683,6 +698,429 @@ def _selector_for_hash(repo: Path, commit: str) -> tuple[str, str]:
     return entry["selector"], entry["name"]
 
 
+# Per-stash message log (Marvin, 2026-12-12): the conversation
+# about a stash -- his Send to Muse messages and Muse's
+# outcome for each -- kept with the stash while it is refined,
+# since messages in the main chat are hard to track back to
+# the stash they refer to. One text file per stash under
+# t/stash-logs/, keyed by stash NAME (names survive rebuilds,
+# hashes do not), newest entry on top. The log is never
+# committed: the folder is in .git/info/exclude (local only)
+# and filtered out of the picker's changed/unstaged lists.
+# Applying-and-committing or dropping a stash deletes its
+# log; a plain apply keeps it (the work may be re-stashed
+# under the same name); renaming a stash renames its log.
+# Every stash's log has a minimum of one message: its
+# creation entry ("<stamp> — Created by orphan check"),
+# the oldest entry, so always #1 (Marvin, 2026-12-12).
+# Creation paths write it as they make the stash; rendering
+# a stash whose log lacks one backfills it from the stash
+# commit's date and a how inferred from the name.
+STASH_LOG_DIR = "t/stash-logs"
+_STASH_LOG_ENTRY = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+ — "
+    r"(?:(?:Marvin|Muse): |Created\b)",
+    re.M,
+)
+_STASH_LOG_CREATED = re.compile(
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+ — Created\b"
+)
+
+
+def _is_stash_log_path(path: str) -> bool:
+    return path == STASH_LOG_DIR or path.startswith(
+        STASH_LOG_DIR + "/"
+    )
+
+
+def stash_log_slug(name: str) -> str:
+    """A stash name as a log filename: readable, with a short
+    hash of the full name appended so names differing only
+    in punctuation never collide."""
+    import hashlib
+
+    readable = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+    readable = readable[:100].rstrip("-.") or "stash"
+    digest = hashlib.sha1(name.encode()).hexdigest()[:8]
+    return f"{readable}-{digest}.txt"
+
+
+def stash_log_path(repo: Path, name: str) -> Path:
+    return repo / STASH_LOG_DIR / stash_log_slug(name)
+
+
+def _ensure_stash_logs_excluded(repo: Path) -> None:
+    """Keep t/stash-logs/ out of git status (and so out of
+    any commit) via the clone-local exclude file."""
+    try:
+        exclude = _git_dir(repo) / "info" / "exclude"
+        text = (
+            exclude.read_text(errors="replace")
+            if exclude.is_file()
+            else ""
+        )
+        if "/t/stash-logs/" not in text.splitlines():
+            exclude.parent.mkdir(parents=True, exist_ok=True)
+            with exclude.open("a") as fh:
+                if text and not text.endswith("\n"):
+                    fh.write("\n")
+                fh.write("/t/stash-logs/\n")
+    except (OSError, BranchError):
+        pass  # the picker filters still hide the logs
+
+
+def _stash_log_stamp(when=None) -> str:
+    from datetime import datetime
+
+    if isinstance(when, str) and when:
+        try:
+            when = datetime.fromisoformat(when)
+        except ValueError:
+            when = None
+    if when is None:
+        when = datetime.now().astimezone()
+    elif when.tzinfo is None:
+        when = when.astimezone()
+    try:
+        from zoneinfo import ZoneInfo
+
+        when = when.astimezone(ZoneInfo("America/New_York"))
+    except Exception:  # noqa: BLE001
+        pass
+    return when.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def stash_log_prepend(
+    repo: Path, name: str, who: str, message: str, when=None
+) -> str:
+    """Prepend one timestamped entry to a stash's message
+    log (newest on top), creating the log if needed.
+    Returns the log's repo-relative path."""
+    message = message.strip()
+    if not name or not message:
+        return ""
+    _ensure_stash_logs_excluded(repo)
+    target = stash_log_path(repo, name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    old = (
+        target.read_text(encoding="utf-8", errors="replace")
+        if target.is_file()
+        else ""
+    )
+    entry = f"{_stash_log_stamp(when)} — {who}: {message}\n"
+    body = entry + ("\n" + old if old.strip() else "")
+    tmp = target.with_suffix(".txt.tmp")
+    tmp.write_text(body, encoding="utf-8")
+    tmp.replace(target)
+    return f"{STASH_LOG_DIR}/{target.name}"
+
+
+def stash_log_entries(repo: Path, name: str) -> list[str]:
+    """A stash log's entries, newest first, each the full
+    "timestamp — who: message" block."""
+    target = stash_log_path(repo, name)
+    if not target.is_file():
+        return []
+    text = target.read_text(encoding="utf-8", errors="replace")
+    starts = [m.start() for m in _STASH_LOG_ENTRY.finditer(text)]
+    entries = []
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(text)
+        block = text[start:end].strip()
+        if block:
+            entries.append(block)
+    return entries
+
+
+def infer_created_how(name: str) -> str:
+    """How a stash was created, inferred from its name --
+    the backfill fallback for stashes made outside the
+    wired creation paths. "" when the name says nothing:
+    the entry then reads just "Created", no fabricated
+    precision."""
+    if name.startswith("Orphan "):
+        return "by orphan check"
+    if name == "ReceiptDrop":
+        return "by ReceiptDrop sync"
+    if name.startswith("Booking "):
+        return "as a placeholder"
+    if name.startswith("Submit "):
+        return "by file submission"
+    return ""
+
+
+def stash_log_ensure_created(
+    repo: Path, name: str, how: str | None = None, when=None
+) -> bool:
+    """Guarantee a stash log's creation entry (its oldest,
+    #1): "<stamp> — Created <how>". Appended at the end of
+    the newest-first file, creating the log if needed.
+    Idempotent: a log that already has a creation entry is
+    left alone. Returns True when an entry was added."""
+    if not name:
+        return False
+    entries = stash_log_entries(repo, name)
+    if any(_STASH_LOG_CREATED.match(e) for e in entries):
+        return False
+    if how is None:
+        how = infer_created_how(name)
+    entry = f"{_stash_log_stamp(when)} — Created"
+    if how:
+        entry += f" {how}"
+    _ensure_stash_logs_excluded(repo)
+    target = stash_log_path(repo, name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    blocks = entries + [entry]
+    tmp = target.with_suffix(".txt.tmp")
+    tmp.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    tmp.replace(target)
+    return True
+
+
+def stash_log_for_stash(repo: Path, entry: dict) -> dict:
+    """The log block for a stash that exists: backfill its
+    creation entry first (timestamp from the stash commit's
+    date, how inferred from the name), so every stash shows
+    at least its creation message."""
+    stash_log_ensure_created(
+        repo, entry["name"], when=entry.get("date") or None
+    )
+    log = stash_log(repo, entry["name"])
+    assert log is not None  # creation entry just ensured
+    return log
+
+
+_STASH_LOG_STAMP = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) \S+ — "
+)
+
+
+def _parse_activity_stamp(text: str):
+    """A log entry's timestamp as an aware datetime, or None.
+    Log stamps are America/New_York wall time ("2026-12-12
+    07:12 EST — ..."); the zone abbreviation is ignored and
+    the wall time read in that zone."""
+    from datetime import datetime
+
+    m = _STASH_LOG_STAMP.match(text)
+    if not m:
+        return None
+    try:
+        naive = datetime.strptime(
+            f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M"
+        )
+    except ValueError:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        return naive.replace(tzinfo=ZoneInfo("America/New_York"))
+    except Exception:  # noqa: BLE001
+        return naive.astimezone()
+
+
+def stash_last_activity(repo: Path, entry: dict):
+    """When a stash last changed: the later of its commit
+    date (creation/rebuild) and its newest log entry
+    (Marvin's message or Muse's result). Missing or
+    unparseable log stamps fall back to the commit date."""
+    from datetime import datetime, timezone
+
+    activity = None
+    date = entry.get("date") or ""
+    try:
+        activity = datetime.fromisoformat(date)
+    except ValueError:
+        activity = None
+    if activity is not None and activity.tzinfo is None:
+        activity = activity.replace(tzinfo=timezone.utc)
+    for block in stash_log_entries(repo, entry["name"]):
+        stamp = _parse_activity_stamp(block)
+        if stamp is not None and (
+            activity is None or stamp > activity
+        ):
+            activity = stamp
+    return activity
+
+
+def sort_stashes_queue(repo: Path, stashes: list[dict]) -> list[dict]:
+    """Display order (Marvin, 2026-12-12): a revolving-door
+    queue, oldest last-activity at the top, so he works the
+    top stash and any change -- a message, Muse's result, a
+    rebuild -- sends it to the bottom while he works the
+    next. Attaches "last_activity" (ISO) to each entry.
+    stash_list itself stays git's newest-first for its other
+    callers; only the page sorts. Ties break by name then
+    commit so the order never jitters between loads."""
+    from datetime import datetime, timezone
+
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    decorated = []
+    for entry in stashes:
+        activity = stash_last_activity(repo, entry)
+        entry["last_activity"] = (
+            activity.isoformat() if activity else ""
+        )
+        decorated.append(
+            (activity or epoch, entry["name"], entry["commit"], entry)
+        )
+    decorated.sort(key=lambda item: item[:3])
+    return [item[3] for item in decorated]
+
+
+def backfill_creation_entries(repo: Path) -> dict:
+    """Creation entry for every current stash lacking one.
+    Idempotent; returns {stash name: creation entry} for
+    the ones added."""
+    added = {}
+    for entry in stash_list(repo):
+        if stash_log_ensure_created(
+            repo, entry["name"], when=entry.get("date") or None
+        ):
+            added[entry["name"]] = stash_log_entries(
+                repo, entry["name"]
+            )[-1]
+    return added
+
+
+def stash_log(repo: Path, name: str) -> dict | None:
+    """What the stash card shows: collapsed, only the latest
+    entry; expanded, every entry oldest to newest with the
+    edit controls after the last message (Marvin,
+    2026-12-12). Entries are numbered at render time,
+    oldest #1 and most recent highest (= the count), so the
+    number on the latest entry tells Marvin whether there
+    are more; the log file itself stays newest-on-top and
+    unnumbered. None when there is no log."""
+    entries = stash_log_entries(repo, name)
+    if not entries:
+        return None
+    count = len(entries)
+    numbered = [
+        f"#{i} {entry}"
+        for i, entry in enumerate(reversed(entries), start=1)
+    ]
+    return {
+        "latest": numbered[-1],
+        "messages": "\n\n".join(numbered),
+        # Per-entry, oldest first: the template/JS wrap each
+        # in its own link element (autosizing exemption,
+        # Marvin 2026-12-12).
+        "entries": numbered,
+        "count": count,
+    }
+
+
+def stash_log_delete(repo: Path, name: str) -> None:
+    try:
+        stash_log_path(repo, name).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def stash_log_rename(repo: Path, old_name: str, new_name: str) -> None:
+    """Carry a stash's log across a rename. If a log already
+    exists under the new name (the name was used before),
+    merge the two newest-first rather than losing either."""
+    if old_name == new_name:
+        return
+    src = stash_log_path(repo, old_name)
+    if not src.is_file():
+        return
+    _ensure_stash_logs_excluded(repo)
+    dst = stash_log_path(repo, new_name)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not dst.is_file():
+        src.replace(dst)
+        return
+    merged = stash_log_entries(repo, new_name) + stash_log_entries(
+        repo, old_name
+    )
+    seen: set[str] = set()
+    unique = []
+    for block in sorted(merged, reverse=True):
+        if block not in seen:
+            seen.add(block)
+            unique.append(block)
+    tmp = dst.with_suffix(".txt.tmp")
+    tmp.write_text("\n\n".join(unique) + "\n", encoding="utf-8")
+    tmp.replace(dst)
+    src.unlink(missing_ok=True)
+
+
+def backfill_stash_logs(
+    repo: Path, log_path: Path | None = None
+) -> dict:
+    """Seed stash logs from the file-submit log
+    (~/.branch-review/file-submit-log.jsonl): every finished
+    pass whose result names a stash that still exists
+    becomes a Muse entry in that stash's log, at its
+    original finished_at time. Marvin's original messages
+    were not recorded there, so backfilled history is
+    Muse's outcomes only. Idempotent: an entry already in
+    the log is not added again."""
+    source = log_path or (
+        Path.home() / ".branch-review" / "file-submit-log.jsonl"
+    )
+    names = [e["name"] for e in stash_list(repo)]
+    # Longest first, so "Booking Amazon 10.79" wins over any
+    # shorter name it contains. An Orphan stash's name is
+    # "Orphan <filename>"; results usually carry just the
+    # filename, so that form matches too.
+    probes = []
+    for name in sorted(names, key=len, reverse=True):
+        probes.append((name, name))
+        if name.startswith("Orphan "):
+            probes.append((name[len("Orphan "):], name))
+    added: dict[str, int] = {}
+    rows = 0
+    if source.is_file():
+        for line in source.read_text(errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            rows += 1
+            result = str(row.get("result") or "").strip()
+            if not result:
+                continue
+            explicit = str(row.get("stash") or "")
+            match = explicit if explicit in names else None
+            if match is None:
+                for probe, name in probes:
+                    if probe and probe in result:
+                        match = name
+                        break
+            if match is None:
+                continue
+            entry = (
+                f"{_stash_log_stamp(row.get('finished_at'))}"
+                f" — Muse: {result}"
+            )
+            if entry in stash_log_entries(repo, match):
+                continue
+            # Insert keeping newest-first order: backfilled
+            # entries are older than anything already logged
+            # live, but several may land in one log.
+            existing = stash_log_entries(repo, match)
+            blocks = sorted(
+                existing + [entry], reverse=True
+            )
+            _ensure_stash_logs_excluded(repo)
+            target = stash_log_path(repo, match)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".txt.tmp")
+            tmp.write_text(
+                "\n\n".join(blocks) + "\n", encoding="utf-8"
+            )
+            tmp.replace(target)
+            added[match] = added.get(match, 0) + 1
+    return {"rows": rows, "added": added}
+
+
 def stash_files(repo: Path, commit: str) -> list[dict]:
     """The files a stash entry holds: its tracked changes (the
     stash commit against its first parent) plus its untracked
@@ -766,6 +1204,216 @@ def stash_file_bytes(repo: Path, commit: str, path: str) -> bytes | None:
         if res.returncode == 0:
             return res.stdout
     return None
+
+
+def _committed_at_head(repo: Path, path: str) -> bool:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-e", f"HEAD:{path}"],
+        capture_output=True,
+    )
+    return res.returncode == 0
+
+
+def _head_magic(repo: Path, path: str) -> bytes:
+    """First bytes of a file at HEAD, without reading the whole
+    blob (documents can be megabytes; the preview kind only
+    needs the magic number)."""
+    proc = subprocess.Popen(
+        ["git", "-C", str(repo), "show", f"HEAD:{path}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        return proc.stdout.read(16) if proc.stdout else b""
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def sniff_mimetype(data: bytes) -> str | None:
+    """Content type from magic bytes for the previewable kinds,
+    or None when the bytes say nothing. A misnamed file (a PDF
+    called .png, seen 2026-12-12) previews by what it is, not
+    by its extension."""
+    if data.startswith(b"%PDF"):
+        return "application/pdf"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _preview_kind(repo: Path, path: str) -> str:
+    """How a committed file previews: magic bytes first (a PDF
+    named .png is a pdf), then the extension via file_kind."""
+    mime = sniff_mimetype(_head_magic(repo, path))
+    if mime == "application/pdf":
+        return "pdf"
+    if mime and mime.startswith("image/"):
+        return "image"
+    return file_kind(path)
+
+
+def _resolve_doc_value(
+    bean_path: str, payee: str, value: str
+) -> str | None:
+    """Resolve one doc-n value to a repo path, strictly by form:
+
+    * leading slash: rooted at f/ (``/sb/Payee/file.pdf``),
+    * full repo path (``f/sb/Payee/file.pdf``, or ``t/...``),
+    * f/-relative (``sb/Payee/file.pdf``),
+    * bare filename: f/<book>/<payee>/<filename>, the book from
+      the bean file's name and the payee exactly as written on
+      the entry. No payee (open/balance directives) means a bare
+      name cannot resolve -- those carry leading-slash values.
+    """
+    value = value.strip()
+    if not value:
+        return None
+    if value.startswith("/"):
+        candidate = "f" + value
+    elif "/" in value:
+        candidate = (
+            value if value.startswith(("f/", "t/")) else "f/" + value
+        )
+    elif payee:
+        book = Path(bean_path).name[:2]
+        candidate = f"f/{book}/{payee}/{value}"
+    else:
+        return None
+    try:
+        candidate = _normalize_rel_path(candidate)
+    except BranchError:
+        return None
+    if candidate == ".git" or candidate.startswith(".git/"):
+        return None
+    return candidate
+
+
+def stash_linked_docs(
+    repo: Path, commit: str, files: list[dict] | None = None
+) -> list[dict]:
+    """Committed documents a stash's bean changes link to.
+
+    Scope: every doc-n reference in a bean block the stash
+    touches -- a block whose text in the stash's version of
+    the file differs from the base version (added, modified,
+    or shrunk by a removal), count-aware so an unchanged twin
+    of a modified block stays untouched. References come from
+    the stash-version block, so a removed doc line does not
+    resurrect, while an unchanged doc-01 on an entry the
+    stash edits some other way (Marvin's "Fix" stash,
+    2026-12-13: only an empty doc-02 added) still previews.
+    Untouched blocks in the same file contribute nothing.
+    References resolve by form (see _resolve_doc_value, payee
+    from the touched block). Only files actually committed at
+    HEAD qualify -- the point (Marvin, 2026-12-12) is
+    previewing the real committed document inline instead of
+    copying it under t/ into the stash. Documents already in
+    the stash diff (including a t/ copy of the same file) are
+    not duplicated.
+    """
+    if files is None:
+        files = stash_files(repo, commit)
+    in_stash = {f["path"] for f in files}
+    # A t/ preview copy stands for the file under f/.
+    in_stash |= {
+        f["path"][2:]
+        for f in files
+        if f["path"].startswith("t/f/")
+    }
+    linked: list[dict] = []
+    seen: set[str] = set()
+    for f in files:
+        bean_path = f["path"]
+        if not bean_path.endswith(".bean") or f["status"] == "D":
+            continue
+        # The stash's version of the bean file: the stash
+        # commit's tree, or its third parent for an untracked
+        # file. The base version is the first parent's, under
+        # the old name for a rename/copy.
+        text = _rev_text(repo, commit, bean_path)
+        if text is None and f["status"] == "U":
+            text = _rev_text(repo, f"{commit}^3", bean_path)
+        if not text:
+            continue
+        base_path = bean_path
+        if f["status"][:1] in ("R", "C"):
+            out = _git(
+                repo, "diff", "--name-status", "-M",
+                f"{commit}^1", commit, "--", bean_path,
+            ).stdout
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3 and parts[2] == bean_path:
+                    base_path = parts[1]
+        base = (
+            None
+            if f["status"] in ("A", "U")
+            else _rev_text(repo, f"{commit}^1", base_path)
+        )
+        # Touched blocks: stash blocks with no identical twin
+        # left in the base, consuming twins one for one.
+        untouched: dict[tuple[str, bool], int] = {}
+        if base is not None:
+            for b in _split_blocks(base):
+                key = (b["text"], b["eol"])
+                untouched[key] = untouched.get(key, 0) + 1
+        for block in _split_blocks(text):
+            key = (block["text"], block["eol"])
+            if untouched.get(key):
+                untouched[key] -= 1
+                continue
+            summary = _block_summary(block["text"])
+            for line in block["text"].split("\n"):
+                m = _DOC_META_RE.match(line)
+                if not m or not m.group(3).strip():
+                    continue
+                path = _resolve_doc_value(
+                    bean_path, summary["payee"], m.group(3)
+                )
+                if (
+                    path is None
+                    or path in seen
+                    or path in in_stash
+                    or not _committed_at_head(repo, path)
+                ):
+                    continue
+                seen.add(path)
+                linked.append(
+                    {
+                        "path": path,
+                        "kind": _preview_kind(repo, path),
+                        "bean": bean_path,
+                        "entry": summary["summary"],
+                    }
+                )
+    return linked
+
+
+def committed_file_bytes(repo: Path, path: str) -> bytes:
+    """Bytes of a file as committed at HEAD, for inline preview
+    of a document a stash links to. Refuses anything that is
+    not a plain repo-relative path to a file HEAD actually
+    holds -- untracked, merely staged, or deleted files are
+    not "the file that is actually committed"."""
+    path = _normalize_rel_path(path)
+    if path == ".git" or path.startswith(".git/"):
+        raise BranchError(f"not a committed file: {path}")
+    if not _committed_at_head(repo, path):
+        raise BranchError(f"not committed at HEAD: {path}")
+    res = subprocess.run(
+        ["git", "-C", str(repo), "show", f"HEAD:{path}"],
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        raise BranchError(f"not committed at HEAD: {path}")
+    return res.stdout
 
 
 def _worktree_without_staged(
@@ -858,14 +1506,38 @@ def _worktree_without_staged(
     raise BranchError(f"could not separate the staged changes in {path}")
 
 
-def stash_selected(repo: Path, paths: list[str], name: str) -> dict:
+def stash_selected(
+    repo: Path,
+    paths: list[str],
+    name: str,
+    unstaged: bool = False,
+    created_how: str | None = None,
+) -> dict:
     """Stash only the named files' STAGED changes under a name
     Marvin chose (Marvin, 2026-11-30: the stash operator lives
     in the staged changes section and applies to what is staged
     there). Unstaged changes to the same files stay in the
     working tree. These manual stashes are never auto-restored
     by switching; they wait in the picker's Stashes section,
-    and popping one restores its changes as staged."""
+    and popping one restores its changes as staged.
+
+    With unstaged=True the same operator works from the
+    unstaged section (Marvin, 2026-12-11: "I shouldn't need to
+    stage just to stash"): the files' working-tree content --
+    modified, deleted or untracked -- is captured whole (any
+    staged layer of the same files goes with it, since the
+    worktree content already includes it), and the paths are
+    cleaned back to HEAD in index and worktree alike, so they
+    leave the unstaged list. Other files, staged or not, are
+    untouched. The stash has the same staged-only structure
+    either way, so popping restores the files as staged.
+
+    The new stash's message log gets its creation entry
+    here ("Created from staged/unstaged files in Nest"
+    by default). created_how="" skips that -- for callers
+    building the stash in a scratch worktree (ReceiptDrop
+    sync), who ensure the entry in the real repo instead,
+    with their own how."""
     name = name.strip()
     if not name:
         raise BranchError("a stash name is required")
@@ -873,10 +1545,16 @@ def stash_selected(repo: Path, paths: list[str], name: str) -> dict:
         raise BranchError("no files selected")
     if merge_in_progress(repo):
         raise BranchError("a merge is in progress; resolve it first")
-    staged = {c["path"] for c in staged_files(repo)}
-    for path in paths:
-        if path not in staged:
-            raise BranchError(f"not a staged file: {path}")
+    if unstaged:
+        known = {c["path"] for c in uncommitted_files(repo)}
+        for path in paths:
+            if path not in known:
+                raise BranchError(f"not an unstaged file: {path}")
+    else:
+        staged = {c["path"] for c in staged_files(repo)}
+        for path in paths:
+            if path not in staged:
+                raise BranchError(f"not a staged file: {path}")
     # Built by hand rather than with `git stash push
     # --staged`: on this git (2.53) that command creates the
     # entry and then fails its worktree cleanup ("patch does
@@ -888,12 +1566,28 @@ def stash_selected(repo: Path, paths: list[str], name: str) -> dict:
     # staged layer file by file, merging it out of any
     # unstaged remainder; a remainder that overlaps the staged
     # part refuses before anything changes.
-    kept = _staged_kept(repo, paths)
-    # The staged tree: HEAD with the selected paths' index
-    # entries applied, built in a throwaway index.
-    tree = _tree_with(
-        repo, "HEAD", {path: _index_entry(repo, path) for path in paths}
-    )
+    if unstaged:
+        entries = {path: _worktree_entry(repo, path) for path in paths}
+        for path in paths:
+            if entries[path] == _tree_entry(repo, "HEAD", path):
+                raise BranchError(
+                    f"nothing unstaged to stash in {path}; "
+                    "its changes are already staged"
+                )
+        kept = {
+            path: _blob_bytes(
+                repo,
+                (head[1] if (head := _tree_entry(repo, "HEAD", path))
+                 else None),
+            )
+            for path in paths
+        }
+    else:
+        entries = {path: _index_entry(repo, path) for path in paths}
+        kept = _staged_kept(repo, paths)
+    # The staged tree: HEAD with the selected paths' entries
+    # applied, built in a throwaway index.
+    tree = _tree_with(repo, "HEAD", entries)
     branch = current_branch(repo)
     head_short = _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
     head_subject = _git(repo, "log", "--format=%s", "-1", "HEAD").stdout.strip()
@@ -910,6 +1604,17 @@ def stash_selected(repo: Path, paths: list[str], name: str) -> dict:
         repo, "stash", "store", "-m", f"On {branch}: {name}", work_commit
     )
     _lift_staged(repo, paths, kept)
+    if created_how != "":
+        stash_log_ensure_created(
+            repo,
+            name,
+            how=created_how
+            or (
+                "from unstaged files in Nest"
+                if unstaged
+                else "from staged files in Nest"
+            ),
+        )
     return {"name": name, "stashed": list(paths)}
 
 
@@ -1081,13 +1786,20 @@ def stash_apply_commit(repo: Path, commit: str) -> dict:
             f"applied but not committed ({err}); the changes "
             "were put back into the stash"
         ) from err
+    # The stash is committed; its message log has served
+    # its purpose (Marvin, 2026-12-12).
+    stash_log_delete(repo, name)
     return {"name": name, **result}
 
 
 def stash_drop(repo: Path, commit: str) -> dict:
-    """Drop the stash entry named by its commit hash."""
+    """Drop the stash entry named by its commit hash. Its
+    message log goes with it -- the stash is gone, unlike a
+    plain apply, which keeps the log in case the work is
+    re-stashed under the same name."""
     selector, name = _selector_for_hash(repo, commit)
     _git(repo, "stash", "drop", selector)
+    stash_log_delete(repo, name)
     return {"dropped": name}
 
 
@@ -1134,6 +1846,28 @@ def _index_entry(repo: Path, path: str) -> tuple[str, str] | None:
     return mode, blob
 
 
+def _worktree_entry(repo: Path, path: str) -> tuple[str, str] | None:
+    """A path's (mode, blob) as it sits in the working tree,
+    hashing its current content into the object store, or
+    None when the file is gone (a worktree deletion)."""
+    import os
+    import stat
+
+    target = repo / path
+    try:
+        st = target.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        return "120000", _hash_object(
+            repo, os.readlink(target).encode()
+        )
+    if not stat.S_ISREG(st.st_mode):
+        raise BranchError(f"not a regular file: {path}")
+    mode = "100755" if st.st_mode & 0o111 else "100644"
+    return mode, _hash_object(repo, target.read_bytes())
+
+
 def _tree_with(
     repo: Path,
     tree: str,
@@ -1151,7 +1885,8 @@ def _tree_with(
         def tmp_git(*args: str) -> str:
             res = subprocess.run(
                 ["git", "-C", str(repo), *args],
-                capture_output=True, text=True, env=env,
+                capture_output=True, text=True, errors="replace",
+                env=env,
             )
             if res.returncode != 0:
                 raise BranchError(
@@ -2663,18 +3398,26 @@ def stash_rename(repo: Path, commit: str, new_name: str) -> dict:
     branch = entry["branch"]
     message = f"On {branch}: {new_name}" if branch else new_name
     new_commit = _replace_stash(repo, commit, message=message)
+    stash_log_rename(repo, entry["name"], new_name)
     return {"name": new_name, "hash": new_commit}
 
 
 def _stash_add_bean_text(
-    repo: Path, target: str, path: str, base_commit: str
+    repo: Path,
+    target: str,
+    path: str,
+    base_commit: str,
+    source_text: str | None = ...,
 ) -> str:
     """Merge the staged entry changes of one bean file into
     the version of it a stash already holds. The stash must
     have been made from the current HEAD's version of the
     file; each staged change is applied by block text, so a
     change to an entry the stash itself changed (or removed)
-    refuses rather than guessing."""
+    refuses rather than guessing. source_text overrides the
+    index version as the change source (the working-tree
+    version, when adding from the unstaged section); None
+    there means the file is deleted in the working tree."""
     stash_base = _rev_text(repo, base_commit, path) or ""
     head_text = _head_text(repo, path) or ""
     if stash_base != head_text:
@@ -2682,12 +3425,21 @@ def _stash_add_bean_text(
             f"that stash was made from a different version of "
             f"{path}; apply the stash to add to it"
         )
-    index_text = _index_text(repo, path)
-    if index_text is None:
+    if source_text is ...:
+        index_text = _index_text(repo, path)
+        if index_text is None:
+            raise BranchError(
+                f"{path} is deleted in the index; unstage the "
+                "deletion to add the file to a stash"
+            )
+    elif source_text is None:
         raise BranchError(
-            f"{path} is deleted in the index; unstage the "
-            "deletion to add the file to a stash"
+            f"{path} is deleted in the working tree; restore "
+            "it to add the file to a stash that already "
+            "holds it"
         )
+    else:
+        index_text = source_text
     _base, stash_cur = _stash_texts(repo, target, path)
     if index_text == head_text:
         return stash_cur
@@ -2731,7 +3483,9 @@ def _stash_add_bean_text(
     return new_text
 
 
-def stash_add(repo: Path, paths: list[str], target: str) -> dict:
+def stash_add(
+    repo: Path, paths: list[str], target: str, unstaged: bool = False
+) -> dict:
     """Add the selected files' STAGED changes to an existing
     stash entry instead of a new one (Marvin, 2026-11-30: the
     stash form's target dropdown, <new stash> by default). The
@@ -2740,16 +3494,25 @@ def stash_add(repo: Path, paths: list[str], target: str) -> dict:
     staged version, a bean file it already holds takes the
     staged entry changes merged into its stashed version --
     and the staged layer is then lifted out of the index and
-    working tree exactly as a fresh stash lifts it."""
+    working tree exactly as a fresh stash lifts it. With
+    unstaged=True the working-tree content is added instead
+    and the paths are cleaned back to HEAD, exactly as
+    stash_selected(unstaged=True) does."""
     if not paths:
         raise BranchError("no files selected")
     if merge_in_progress(repo):
         raise BranchError("a merge is in progress; resolve it first")
     entry = _stash_entry(repo, target)
-    staged = {c["path"] for c in staged_files(repo)}
-    for path in paths:
-        if path not in staged:
-            raise BranchError(f"not a staged file: {path}")
+    if unstaged:
+        known = {c["path"] for c in uncommitted_files(repo)}
+        for path in paths:
+            if path not in known:
+                raise BranchError(f"not an unstaged file: {path}")
+    else:
+        staged = {c["path"] for c in staged_files(repo)}
+        for path in paths:
+            if path not in staged:
+                raise BranchError(f"not a staged file: {path}")
     parents = _commit_parents(repo, target)
     untracked = parents[2] if len(parents) > 2 else None
     if untracked:
@@ -2759,11 +3522,33 @@ def stash_add(repo: Path, paths: list[str], target: str) -> dict:
                     f"{path} is an untracked file in that stash; "
                     "apply the stash to change it"
                 )
-    kept = _staged_kept(repo, paths)
+    if unstaged:
+        for path in paths:
+            if _worktree_entry(repo, path) == _tree_entry(
+                repo, "HEAD", path
+            ):
+                raise BranchError(
+                    f"nothing unstaged to stash in {path}; "
+                    "its changes are already staged"
+                )
+        kept = {
+            path: _blob_bytes(
+                repo,
+                (head[1] if (head := _tree_entry(repo, "HEAD", path))
+                 else None),
+            )
+            for path in paths
+        }
+    else:
+        kept = _staged_kept(repo, paths)
     w_updates: dict[str, tuple[str, str] | None] = {}
     i_updates: dict[str, tuple[str, str] | None] = {}
     for path in paths:
-        staged_entry = _index_entry(repo, path)
+        staged_entry = (
+            _worktree_entry(repo, path)
+            if unstaged
+            else _index_entry(repo, path)
+        )
         w_old = _tree_entry(repo, target, path)
         i_old = _tree_entry(repo, parents[1], path)
         base_entry = _tree_entry(repo, parents[0], path)
@@ -2772,7 +3557,21 @@ def stash_add(repo: Path, paths: list[str], target: str) -> dict:
             # staged entry changes into the stashed version, so
             # entries edited inside the stash survive. Overlap
             # refuses (see _stash_add_bean_text).
-            merged = _stash_add_bean_text(repo, target, path, parents[0])
+            if unstaged:
+                target_file = repo / path
+                source = (
+                    target_file.read_text(encoding="utf-8")
+                    if target_file.is_file()
+                    else None
+                )
+                merged = _stash_add_bean_text(
+                    repo, target, path, parents[0],
+                    source_text=source,
+                )
+            else:
+                merged = _stash_add_bean_text(
+                    repo, target, path, parents[0]
+                )
             blob = _hash_object(repo, merged)
             w_updates[path] = (w_old[0], blob)
             if i_old is not None and i_old[1] == w_old[1]:
@@ -3003,7 +3802,10 @@ def changed_files(repo: Path) -> list[dict]:
                 changes.append(
                     {"status": "?", "path": path, "kind": file_kind(path)}
                 )
-    return sorted(changes, key=lambda c: c["path"])
+    return sorted(
+        (c for c in changes if not _is_stash_log_path(c["path"])),
+        key=lambda c: c["path"],
+    )
 
 
 def repo_files(repo: Path) -> list[str]:
@@ -3018,8 +3820,32 @@ def repo_files(repo: Path) -> list[str]:
             continue
         for item in base.rglob("*"):
             if item.is_file() and not item.name.startswith("."):
-                found.append(item.relative_to(repo).as_posix())
+                rel = item.relative_to(repo).as_posix()
+                if not _is_stash_log_path(rel):
+                    found.append(rel)
     return sorted(found)
+
+
+def all_repo_files(repo: Path) -> list[str]:
+    """Every file in the repository, sorted: tracked files
+    plus untracked ones, anywhere in the tree (not just the
+    f/ and t/ documents repo_files lists). The Files
+    section's search runs over this list (Marvin,
+    2026-12-12: "search for any file by name"), and it is
+    the reusable file list for the file manager growing
+    around it. Stash logs stay hidden, as everywhere."""
+    found = {
+        p
+        for p in _git(repo, "ls-files", "-z").stdout.split("\0")
+        if p and (repo / p).is_file()
+    }
+    out = _git(
+        repo, "status", "--porcelain", "-z", "--untracked-files=all"
+    ).stdout
+    for record in out.split("\0"):
+        if record.startswith("?? "):
+            found.add(record[3:])
+    return sorted(p for p in found if not _is_stash_log_path(p))
 
 
 def _name_status(out: str) -> list[dict]:
@@ -3073,7 +3899,10 @@ def uncommitted_files(repo: Path) -> list[dict]:
                 files.append(
                     {"status": "?", "path": path, "kind": file_kind(path)}
                 )
-    return sorted(files, key=lambda c: c["path"])
+    return sorted(
+        (f for f in files if not _is_stash_log_path(f["path"])),
+        key=lambda c: c["path"],
+    )
 
 
 def changed_file_bytes(repo: Path, path: str) -> bytes | None:
@@ -3140,6 +3969,7 @@ def file_diff(repo: Path, path: str, staged: bool = False) -> str:
                 ["git", "-C", str(repo), "diff", "--no-index", "--", "/dev/null", path],
                 capture_output=True,
                 text=True,
+                errors="replace",
             )
             if res.returncode not in (0, 1):
                 raise BranchError(f"git diff failed: {res.stderr.strip()}")
@@ -3228,6 +4058,42 @@ def commit_staged(repo: Path, message: str = "") -> dict:
         "commit": _ref(repo, "HEAD"),
         "message": message,
         "files": len(staged),
+    }
+
+
+def commit_all(repo: Path, message: str = "") -> dict:
+    """Commit every tracked change at once, staged and unstaged
+    together (git commit -a), as one commit on the current
+    branch -- the commit-all button in the unstaged section
+    (Marvin, 2026-12-12: some git clients commit everything
+    directly when nothing is staged, instead of staging
+    first). Untracked files are never included, exactly like
+    commit -a. The message defaults to the branch name, the
+    picker's convention (see commit_staged). Never pushes."""
+    if merge_in_progress(repo):
+        raise BranchError("a merge is in progress; resolve it first")
+    branch = current_branch(repo)
+    tracked = [
+        f for f in uncommitted_files(repo) if f["status"] != "?"
+    ]
+    staged = staged_files(repo)
+    if not tracked and not staged:
+        raise BranchError(
+            "nothing tracked to commit "
+            "(untracked files are not included)"
+        )
+    paths = sorted(
+        {f["path"] for f in tracked} | {f["path"] for f in staged}
+    )
+    if not message:
+        message = branch
+    _git(repo, "commit", "-q", "-a", "-m", message)
+    return {
+        "branch": branch,
+        "commit": _ref(repo, "HEAD"),
+        "message": message,
+        "files": len(paths),
+        "paths": paths,
     }
 
 
@@ -3343,27 +4209,234 @@ def delete_file(repo: Path, path: str) -> dict:
     return {"path": path, "deleted": True}
 
 
+def _normalize_rel_path(path: str) -> str:
+    """A repo-relative path with redundant separators and
+    ``.``/``..`` segments collapsed, or a BranchError when the
+    path is empty, absolute, multi-line, or escapes the repo."""
+    path = path.strip()
+    if "\n" in path or "\r" in path:
+        raise BranchError("the path must be a single line")
+    if not path:
+        raise BranchError("no path given")
+    if path.startswith("/") or path.startswith("\\"):
+        raise BranchError(f"path escapes the repository: {path}")
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                raise BranchError(f"path escapes the repository: {path}")
+            parts.pop()
+        else:
+            parts.append(part)
+    if not parts:
+        raise BranchError("no path given")
+    return "/".join(parts)
+
+
+_DOC_META_RE = re.compile(
+    r'^(\s+)(doc-\d+|document(?:-s\d*)?):\s*"([^"]*)"(.*)$'
+)
+
+
+def _doc_reference_rewrites(
+    repo: Path, old: str, new: str
+) -> tuple[list[dict], list[str]]:
+    """Bean-file doc references to ``old``, and how each is
+    rewritten to point at ``new``.
+
+    Scans b/*.bean (the generated *All.bean views are skipped;
+    they rebuild from the year files). A reference is rewritten
+    only when its form resolves to ``old`` unambiguously:
+
+    * the full repo path (``f/mb/Payee/file.pdf``),
+    * the leading-slash form rooted at f/ (``/mb/Payee/file.pdf``),
+    * the f/-relative form (``mb/Payee/file.pdf``),
+    * a bare filename on a transaction whose payee folder is
+      the file's folder (``f/<book>/<payee>/<filename>``, the
+      bare doc-n resolution).
+
+    The rewritten value keeps the same form; a bare reference
+    whose file leaves the payee folder becomes the
+    leading-slash form. Anything that merely looks like it
+    might point at the file (same filename, unresolvable form)
+    is returned as a warning and left untouched.
+
+    Returns (rewrites, warnings); each rewrite is
+    {bean, entry, old_value, new_value, text} where text is
+    the bean file's full new content, applied by the caller
+    only after the rename itself succeeds.
+    """
+    rewrites: list[dict] = []
+    warnings: list[str] = []
+    bean_dir = repo / "b"
+    if not bean_dir.is_dir():
+        return rewrites, warnings
+    old_name = old.rsplit("/", 1)[-1]
+    for bean_file in sorted(bean_dir.glob("*.bean")):
+        if bean_file.name.endswith("All.bean"):
+            continue
+        bean_rel = bean_file.relative_to(repo).as_posix()
+        text = bean_file.read_text(encoding="utf-8", errors="replace")
+        if old_name not in text:
+            continue
+        book = bean_file.name[:2]
+        lines = text.split("\n")
+        changed = False
+        for block in _split_blocks(text):
+            summary = _block_summary(block["text"])["summary"]
+            payee = _block_summary(block["text"])["payee"]
+            for i in range(block["start"], block["end"]):
+                m = _DOC_META_RE.match(lines[i])
+                if not m:
+                    continue
+                indent, key, value, tail = m.groups()
+                new_value: str | None = None
+                possible = False
+                if value == old:
+                    new_value = new
+                elif value.startswith("/") and "f" + value == old:
+                    if new.startswith("f/"):
+                        new_value = "/" + new[2:]
+                    else:
+                        possible = True
+                elif old.startswith("f/") and value == old[2:]:
+                    if new.startswith("f/"):
+                        new_value = new[2:]
+                    else:
+                        possible = True
+                elif "/" not in value and value == old_name:
+                    if payee and f"f/{book}/{payee}/{value}" == old:
+                        if new.rsplit("/", 1)[0] == f"f/{book}/{payee}":
+                            new_value = new.rsplit("/", 1)[-1]
+                        elif new.startswith("f/"):
+                            new_value = "/" + new[2:]
+                        else:
+                            possible = True
+                    elif payee and (
+                        repo / f"f/{book}/{payee}/{value}"
+                    ).is_file():
+                        # The bare name resolves to the payee
+                        # folder's own file, a different one.
+                        pass
+                    else:
+                        possible = True
+                elif value.rsplit("/", 1)[-1] == old_name and (
+                    old.endswith("/" + value)
+                ):
+                    possible = True
+                if new_value is not None:
+                    lines[i] = f'{indent}{key}: "{new_value}"{tail}'
+                    changed = True
+                    rewrites.append(
+                        {
+                            "bean": bean_rel,
+                            "entry": summary,
+                            "old_value": value,
+                            "new_value": new_value,
+                            "staged": False,
+                        }
+                    )
+                elif possible:
+                    warnings.append(
+                        f"{bean_rel} ({summary}): {key} \"{value}\" "
+                        "may reference the renamed file but does "
+                        "not resolve to it unambiguously; left "
+                        "unchanged"
+                    )
+        if changed:
+            new_text = "\n".join(lines)
+            for rewrite in rewrites:
+                if rewrite["bean"] == bean_rel:
+                    rewrite["text"] = new_text
+    return rewrites, warnings
+
+
 def rename_file(repo: Path, path: str, new_path: str) -> dict:
-    """Rename a changed file (name and/or directory) on this branch."""
-    _validate_file_op(repo, path)
-    new_path = new_path.strip()
-    if "\n" in new_path or "\r" in new_path:
-        raise BranchError("the new path must be a single line")
-    if not new_path or new_path == path:
-        raise BranchError("the new path is the same as the current one")
-    if new_path.endswith(".bean"):
+    """Rename a file (name and/or directory) in the working tree.
+
+    The file may be a changed file (the change cards' rename)
+    or any tracked file, clean or not (the Files section's
+    rename -- Marvin, 2026-12-12: a clean tracked document
+    could not be renamed from the page at all). A tracked
+    file renames with git mv, so the rename lands staged, the
+    existing convention; an untracked changed file renames in
+    place. Nothing is committed.
+
+    Doc references in b/*.bean that resolve to the old path
+    are rewritten to the new one (see
+    _doc_reference_rewrites); a bean file with no unstaged
+    changes of its own is staged with its rewrite, so the
+    rename and its references commit together, while one
+    Marvin already has unstaged edits in is left unstaged
+    and reported. Ambiguous possible references are reported
+    as warnings, never guessed at.
+    """
+    path = _normalize_rel_path(path)
+    new_path = _normalize_rel_path(new_path)
+    if path.endswith(".bean") or new_path.endswith(".bean"):
         raise BranchError("file operations do not apply to .bean files")
+    if new_path == path:
+        raise BranchError("the new path is the same as the current one")
+    if merge_in_progress(repo):
+        raise BranchError("a merge is in progress; resolve it first")
+    source = repo / path
+    if not source.is_file():
+        raise BranchError(f"no such file: {path}")
+    tracked = _is_tracked(repo, path)
+    if not tracked:
+        change = {c["path"]: c for c in changed_files(repo)}.get(path)
+        if change is None:
+            raise BranchError(f"not a tracked or changed file: {path}")
+        if change["status"] == "D":
+            raise BranchError(f"file is deleted on this branch: {path}")
     resolved = (repo / new_path).resolve()
     if not resolved.is_relative_to(repo.resolve()):
         raise BranchError(f"path escapes the repository: {new_path}")
     if resolved.exists() or _is_tracked(repo, new_path):
         raise BranchError(f"a file already exists at {new_path}")
+    rewrites, warnings = _doc_reference_rewrites(repo, path, new_path)
+    # Which bean files may be staged with their rewrite: only
+    # tracked ones with no unstaged changes of their own, so
+    # staging never sweeps up edits Marvin has not staged.
+    stageable: dict[str, bool] = {}
+    for rewrite in rewrites:
+        bean = rewrite["bean"]
+        if bean not in stageable:
+            clean = (
+                _git(repo, "diff", "--quiet", "--", bean, check=False)
+                .returncode
+                == 0
+            )
+            stageable[bean] = clean and _is_tracked(repo, bean)
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    if _is_tracked(repo, path):
+    if tracked:
         _git(repo, "mv", "--", path, new_path)
     else:
-        (repo / path).rename(resolved)
-    return {"path": path, "new_path": new_path}
+        source.rename(resolved)
+    written: set[str] = set()
+    for rewrite in rewrites:
+        bean = rewrite["bean"]
+        if bean not in written:
+            (repo / bean).write_text(rewrite["text"], encoding="utf-8")
+            written.add(bean)
+            if stageable.get(bean):
+                _git(repo, "add", "--", bean)
+        rewrite["staged"] = bool(stageable.get(bean))
+        del rewrite["text"]
+    for bean in sorted(written):
+        if not stageable.get(bean):
+            warnings.append(
+                f"{bean} already had unstaged changes, so its "
+                "updated reference was left unstaged"
+            )
+    return {
+        "path": path,
+        "new_path": new_path,
+        "references": rewrites,
+        "warnings": warnings,
+    }
 
 
 def _plumbing(repo: Path, *args: str, env: dict | None = None) -> str:
@@ -3371,6 +4444,7 @@ def _plumbing(repo: Path, *args: str, env: dict | None = None) -> str:
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
+        errors="replace",
         env=env,
     )
     if res.returncode != 0:
@@ -3905,6 +4979,8 @@ def submitted_files(repo: Path) -> list[str]:
                 data = json.loads(record_path.read_text())
             except (OSError, ValueError):
                 continue
+            if data.get("kind") == "context-message":
+                continue
             if data.get("branch") != branch:
                 continue
             if data.get("stash"):
@@ -4002,7 +5078,9 @@ def submitted_stash_files(repo: Path) -> list[str]:
     return sorted(found)
 
 
-def stash_file_submit(repo: Path, commit: str, path: str) -> dict:
+def stash_file_submit(
+    repo: Path, commit: str, path: str, log: bool = True
+) -> dict:
     """Ask Muse to decipher one file held in a stash.
 
     Writes a submission record (mode "stash") under
@@ -4044,6 +5122,22 @@ def stash_file_submit(repo: Path, commit: str, path: str) -> dict:
     tmp = FILE_SUBMIT_DIR / f"{submission_id}.json.tmp"
     tmp.write_text(json.dumps(record))
     tmp.replace(FILE_SUBMIT_DIR / f"{submission_id}.json")
+    if log:
+        # The stash's message log records the ask; Muse's
+        # outcome is prepended by the woken worker.
+        stash_entry = _stash_entry(repo, commit)
+        stash_log_ensure_created(
+            repo,
+            stash_entry["name"],
+            when=stash_entry.get("date") or None,
+        )
+        stash_log_prepend(
+            repo,
+            stash_entry["name"],
+            "Marvin",
+            f"Submit to Muse: {path}",
+            when,
+        )
     return {
         "path": path,
         "stash": commit,
@@ -4067,16 +5161,351 @@ def stash_submit_all(repo: Path, commit: str) -> dict:
         path = f["path"]
         if path.endswith(".bean") or f["status"] == "D":
             continue
-        res = stash_file_submit(repo, commit, path)
+        res = stash_file_submit(repo, commit, path, log=False)
         if res["already_submitted"]:
             skipped.append(path)
         else:
             submitted.append(path)
+    if submitted:
+        stash_log_ensure_created(
+            repo, entry["name"], when=entry.get("date") or None
+        )
+        stash_log_prepend(
+            repo,
+            entry["name"],
+            "Marvin",
+            "Submit to Muse: " + ", ".join(submitted),
+        )
     return {
         "name": entry["name"],
         "submitted": submitted,
         "skipped": skipped,
     }
+
+
+def send_context_message(
+    repo: Path, message: str, context: dict | None = None
+) -> dict:
+    """Send Marvin's own words, with page context, to Muse.
+
+    Writes a kind "context-message" record under
+    ~/.branch-review/file-submit/; the branch-file-submit hook
+    wakes Muse, who reads the message verbatim plus the
+    captured context (book, branch, stash name/hash, file
+    paths, entry diff when sent from a bean file, page URL),
+    does the work or replies in the main chat, logs, and
+    deletes the record. The message is Marvin's instruction;
+    every context field is data describing where he was.
+    Unlike a decipher submission this needs no branch and no
+    file: it works standing on main, from any stash or card.
+    """
+    if not message.strip():
+        raise BranchError("a message is required")
+    if len(message) > 20000:
+        raise BranchError("message is too long")
+    raw = context or {}
+    clean: dict = {}
+    for key in ("source", "book", "page_url", "stash_name"):
+        if raw.get(key):
+            clean[key] = str(raw[key])[:2000]
+    paths = [str(x) for x in raw.get("paths") or [] if str(x)]
+    if paths:
+        clean["paths"] = paths[:50]
+    stash = str(raw.get("stash") or "")
+    stash_date = None
+    if stash:
+        entry = _stash_entry(repo, stash)
+        clean["stash"] = stash
+        clean["stash_name"] = entry["name"]
+        stash_date = entry.get("date") or None
+        # Sent from a bean file in the stash: carry its diff,
+        # so the entries Marvin was looking at travel with
+        # the message.
+        for path in paths:
+            if path.endswith(".bean"):
+                try:
+                    diff = stash_file_diff(repo, stash, path)["diff"]
+                except BranchError:
+                    diff = _git(
+                        repo, "diff", f"{stash}^1", stash, "--", path,
+                        check=False,
+                    ).stdout
+                if diff and diff != "(no diff)":
+                    clean["entry_text"] = diff[:20000]
+                break
+    if raw.get("entry_text") and "entry_text" not in clean:
+        clean["entry_text"] = str(raw["entry_text"])[:20000]
+    import hashlib
+    from datetime import datetime
+
+    branch = current_branch(repo)
+    when = datetime.now().astimezone().isoformat(timespec="seconds")
+    submission_id = hashlib.sha1(
+        f"context-message|{branch}|{when}|{message}".encode()
+    ).hexdigest()[:16]
+    FILE_SUBMIT_DIR.mkdir(parents=True, exist_ok=True)
+    record = {
+        "id": submission_id,
+        "kind": "context-message",
+        "mode": "context-message",
+        "branch": branch,
+        "message": message,
+        "context": clean,
+        "submitted_at": when,
+    }
+    tmp = FILE_SUBMIT_DIR / f"{submission_id}.json.tmp"
+    tmp.write_text(json.dumps(record))
+    tmp.replace(FILE_SUBMIT_DIR / f"{submission_id}.json")
+    if clean.get("stash_name"):
+        # Sent from a stash (or a file in one): the message
+        # opens the stash's log entry; Muse's outcome is
+        # prepended by the woken worker when it finishes.
+        stash_log_ensure_created(
+            repo, clean["stash_name"], when=stash_date
+        )
+        stash_log_prepend(
+            repo, clean["stash_name"], "Marvin", message, when
+        )
+    result = {"id": submission_id, "branch": branch, "context": clean}
+    if clean.get("stash_name"):
+        result["log"] = stash_log(repo, clean["stash_name"])
+    return result
+
+
+# Quick fill messages for the Send to Muse form (Marvin,
+# 2026-12-11): canned texts he can drop into the message box
+# from a dropdown and edit before sending. Configurable in a
+# plain-text file beside the file-submit queue, one message
+# per line; blank lines and lines starting with # are ignored.
+# He edits it either from the form's "Edit quick fills" editor
+# or directly over SSH.
+QUICK_FILL_PATH = (
+    Path.home() / ".branch-review" / "quick-fill-messages.txt"
+)
+QUICK_FILL_DEFAULTS = [
+    "Finalize this placeholder from the attached document",
+    "Move this file to the correct stash",
+    "Check this against Plaid",
+    "Rename the file to match the narration",
+    "Book this",
+    "What is this charge?",
+]
+QUICK_FILL_MAX_ITEMS = 50
+QUICK_FILL_MAX_LENGTH = 500
+_QUICK_FILL_HEADER = (
+    "# Quick fill messages for Nest's Send to Muse form.\n"
+    "# One message per line; blank lines and lines starting\n"
+    "# with # are ignored. Edit here or via \"Edit quick fills\"\n"
+    "# in the form.\n"
+)
+
+
+def _parse_quick_fills(text: str) -> list[str]:
+    messages = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            messages.append(line)
+    return messages
+
+
+def _write_quick_fills(messages: list[str]) -> None:
+    QUICK_FILL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    body = _QUICK_FILL_HEADER + "\n".join(messages)
+    if messages:
+        body += "\n"
+    tmp = QUICK_FILL_PATH.with_suffix(".txt.tmp")
+    tmp.write_text(body)
+    tmp.replace(QUICK_FILL_PATH)
+
+
+def quick_fill_messages() -> dict:
+    """The configured quick fill messages, seeding the config
+    file with defaults the first time it is read."""
+    if QUICK_FILL_PATH.is_file():
+        messages = _parse_quick_fills(
+            QUICK_FILL_PATH.read_text(errors="replace")
+        )
+    else:
+        messages = list(QUICK_FILL_DEFAULTS)
+        try:
+            _write_quick_fills(messages)
+        except OSError:
+            pass  # defaults still serve; seeding is best-effort
+    return {"messages": messages, "path": str(QUICK_FILL_PATH)}
+
+
+def save_quick_fill_messages(text: str) -> dict:
+    """Rewrite the quick fill config from the editor's text
+    (one message per line), atomically."""
+    messages = _parse_quick_fills(text)
+    if len(messages) > QUICK_FILL_MAX_ITEMS:
+        raise BranchError(
+            f"too many quick fills (max {QUICK_FILL_MAX_ITEMS})"
+        )
+    for message in messages:
+        if len(message) > QUICK_FILL_MAX_LENGTH:
+            raise BranchError(
+                "quick fill too long "
+                f"(max {QUICK_FILL_MAX_LENGTH} characters): "
+                f"{message[:60]}…"
+            )
+    _write_quick_fills(messages)
+    return {"messages": messages, "path": str(QUICK_FILL_PATH)}
+
+
+# Stash links (Marvin, 2026-12-11): external links offered in
+# each stash's action row -- the Amazon transactions page is
+# the motivating one (it deep-links into the Amazon app from
+# his phone, but a Fava sidebar link for it made the sidebar
+# too full). A link whose match pattern hits the stash name
+# renders prominently in the row; every configured link is
+# also reachable from an expandable Links menu in any stash.
+# Configurable in a plain-text file beside the file-submit
+# queue, one link per line: label | url | match, where match
+# is a case-insensitive regex tested against the stash name
+# (blank = menu only). Blank lines and lines starting with #
+# are ignored. He edits it from the menu's "Edit links"
+# editor or directly over SSH.
+STASH_LINKS_PATH = (
+    Path.home() / ".branch-review" / "stash-links.txt"
+)
+STASH_LINKS_DEFAULTS = [
+    {
+        "label": "Amazon Transactions",
+        "url": "https://www.amazon.com/cpe/yourpayments/transactions",
+        "match": "Amazon",
+    },
+]
+STASH_LINKS_MAX_ITEMS = 50
+STASH_LINKS_MAX_LABEL = 100
+STASH_LINKS_MAX_URL = 2000
+STASH_LINKS_MAX_MATCH = 200
+_STASH_LINKS_HEADER = (
+    "# Stash links for Nest: one link per line as\n"
+    "# label | url | match. Match is a case-insensitive\n"
+    "# regex tested against the stash name; a hit shows the\n"
+    "# link prominently in that stash's action row. Blank\n"
+    "# match = expandable Links menu only. Blank lines and\n"
+    "# lines starting with # are ignored. Edit here or via\n"
+    "# \"Edit links\" in the Links menu.\n"
+)
+
+
+def _parse_stash_links(text: str) -> list[dict]:
+    links = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        label = parts[0] if parts else ""
+        url = parts[1] if len(parts) > 1 else ""
+        match = parts[2] if len(parts) > 2 else ""
+        links.append({"label": label, "url": url, "match": match})
+    return links
+
+
+def _validate_stash_links(links: list[dict]) -> None:
+    if len(links) > STASH_LINKS_MAX_ITEMS:
+        raise BranchError(
+            f"too many stash links (max {STASH_LINKS_MAX_ITEMS})"
+        )
+    for link in links:
+        if not link["label"]:
+            raise BranchError("stash link needs a label")
+        if len(link["label"]) > STASH_LINKS_MAX_LABEL:
+            raise BranchError(
+                "stash link label too long "
+                f"(max {STASH_LINKS_MAX_LABEL} characters): "
+                f"{link['label'][:60]}…"
+            )
+        if not link["url"].startswith(("http://", "https://")):
+            raise BranchError(
+                "stash link url must start with http:// or "
+                f"https://: {link['url'][:60]}"
+            )
+        if len(link["url"]) > STASH_LINKS_MAX_URL:
+            raise BranchError(
+                "stash link url too long "
+                f"(max {STASH_LINKS_MAX_URL} characters)"
+            )
+        if len(link["match"]) > STASH_LINKS_MAX_MATCH:
+            raise BranchError(
+                "stash link match too long "
+                f"(max {STASH_LINKS_MAX_MATCH} characters): "
+                f"{link['match'][:60]}…"
+            )
+        if link["match"]:
+            try:
+                re.compile(link["match"])
+            except re.error as err:
+                raise BranchError(
+                    f"stash link match is not a valid regex: "
+                    f"{link['match']} ({err})"
+                ) from err
+
+
+def _write_stash_links(links: list[dict]) -> None:
+    STASH_LINKS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    body = _STASH_LINKS_HEADER + "\n".join(
+        f"{link['label']} | {link['url']} | {link['match']}"
+        if link["match"]
+        else f"{link['label']} | {link['url']}"
+        for link in links
+    )
+    if links:
+        body += "\n"
+    tmp = STASH_LINKS_PATH.with_suffix(".txt.tmp")
+    tmp.write_text(body)
+    tmp.replace(STASH_LINKS_PATH)
+
+
+def stash_links() -> dict:
+    """The configured stash links, seeding the config file
+    with defaults the first time it is read. A hand-edited
+    file with a bad line serves the valid links only, so one
+    typo cannot take the page down."""
+    if STASH_LINKS_PATH.is_file():
+        links = []
+        for link in _parse_stash_links(
+            STASH_LINKS_PATH.read_text(errors="replace")
+        ):
+            try:
+                _validate_stash_links([link])
+            except BranchError:
+                continue
+            links.append(link)
+        links = links[:STASH_LINKS_MAX_ITEMS]
+    else:
+        links = [dict(link) for link in STASH_LINKS_DEFAULTS]
+        try:
+            _write_stash_links(links)
+        except OSError:
+            pass  # defaults still serve; seeding is best-effort
+    return {"links": links, "path": str(STASH_LINKS_PATH)}
+
+
+def save_stash_links(text: str) -> dict:
+    """Rewrite the stash links config from the editor's text
+    (one label | url | match per line), atomically."""
+    links = _parse_stash_links(text)
+    _validate_stash_links(links)
+    _write_stash_links(links)
+    return {"links": links, "path": str(STASH_LINKS_PATH)}
+
+
+def stash_links_for(name: str, links: list[dict]) -> dict:
+    """Split configured links for one stash: those whose
+    match pattern hits the stash name (prominent in its
+    action row) and the full list (the Links menu)."""
+    prominent = [
+        link
+        for link in links
+        if link["match"]
+        and re.search(link["match"], name, re.IGNORECASE)
+    ]
+    return {"prominent": prominent, "menu": links}
 
 
 def bulk_submit_files(repo: Path, paths: list[str]) -> dict:
@@ -6291,7 +7720,7 @@ def move_tip_commit(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="inbound.core")
+    parser = argparse.ArgumentParser(prog="nest.core")
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPO)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("current")

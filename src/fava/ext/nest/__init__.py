@@ -1,8 +1,8 @@
-"""Inbound extension for Fava.
+"""Nest extension for Fava.
 
 Shows the bc repository's branches on their own page and switches
 between them under Marvin's branch rules (see
-``fava.ext.inbound.core`` for the rules and the shared
+``fava.ext.nest.core`` for the rules and the shared
 implementation, which Muse's staging scripts also use):
 
 * fava displays the branch checked out in the single bc clone, so
@@ -22,7 +22,7 @@ else is offered as a download.
 
 Enable in a beancount file with::
 
-    2026-01-01 custom "fava-extension" "fava.ext.inbound"
+    2026-01-01 custom "fava-extension" "fava.ext.nest"
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from flask import request
 
 from fava.ext import extension_endpoint
 from fava.ext import FavaExtensionBase
-from fava.ext.inbound import core
+from fava.ext.nest import core
 
 if TYPE_CHECKING:  # pragma: no cover
     from typing import Any
@@ -57,10 +57,10 @@ MIMETYPES = {
 }
 
 
-class Inbound(FavaExtensionBase):
+class Nest(FavaExtensionBase):
     """Change or create the branch fava is displaying."""
 
-    report_title = "Inbound"
+    report_title = "Nest"
 
     has_js_module = True
 
@@ -81,10 +81,27 @@ class Inbound(FavaExtensionBase):
         repo = self.picker_repo()
         merging = core.merge_in_progress(repo)
         stashes = core.stash_list(repo)
+        links = core.stash_links()["links"]
         for entry in stashes:
             entry["files"] = core.stash_files(repo, entry["commit"])
+            # Committed documents the stash's bean changes link
+            # to, previewed inline in the stash (Marvin,
+            # 2026-12-12) instead of copied under t/.
+            entry["linked_docs"] = core.stash_linked_docs(
+                repo, entry["commit"], entry["files"]
+            )
+            entry["links"] = core.stash_links_for(
+                entry["name"], links
+            )
+            # Every stash shows at least its creation
+            # message; rendering backfills it if missing.
+            entry["log"] = core.stash_log_for_stash(repo, entry)
+        # Revolving-door queue: oldest activity on top, any
+        # change (message, result, rebuild) to the bottom.
+        stashes = core.sort_stashes_queue(repo, stashes)
         return {
             "stashes": stashes,
+            "stash_links": links,
             "current": core.current_branch(repo),
             "dirty": core.is_dirty(repo),
             "merge_in_progress": merging,
@@ -121,6 +138,25 @@ class Inbound(FavaExtensionBase):
     def state(self) -> Response:
         """GET endpoint: the full picker state."""
         return jsonify(self.picker_data())
+
+    @extension_endpoint
+    def stash_order(self) -> Response:
+        """GET endpoint: stash commit hashes in revolving-door
+        queue order, so the page can re-sort its stash cards
+        in place after a message send (Marvin, 2026-12-13)
+        without reloading -- picker_data() would recompute
+        every book's accounts and every stash's files just to
+        learn the order."""
+        repo = self.picker_repo()
+        stashes = core.sort_stashes_queue(
+            repo, core.stash_list(repo)
+        )
+        return jsonify(
+            {
+                "ok": True,
+                "order": [entry["commit"] for entry in stashes],
+            }
+        )
 
     @extension_endpoint
     def plaid_transactions(self) -> Response:
@@ -229,6 +265,73 @@ class Inbound(FavaExtensionBase):
         try:
             result = core.submit_file(
                 self.picker_repo(), str(data.get("path", ""))
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("send-to-Muse", ["POST"])
+    def send_to_claude(self) -> Response:
+        """POST endpoint: send Marvin's message, with the
+        context of the stash/file he sent it from, to Muse
+        through the file-submit queue (kind context-message)."""
+        data = request.get_json(force=True)
+        context = data.get("context") or {}
+        if not isinstance(context, dict):
+            context = {}
+        # The ledger this page belongs to is server-known;
+        # trust it over anything the page sent.
+        context = {
+            **context,
+            "book": Path(self.ledger.beancount_file_path).stem,
+        }
+        try:
+            result = core.send_context_message(
+                self.picker_repo(),
+                str(data.get("message", "")),
+                context,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint
+    def quick_fill(self) -> Response:
+        """GET endpoint: the Send to Muse form's quick fill
+        messages. The config file lives beside the file-submit
+        queue on mhm; its path rides along so the editor can
+        show where to edit it directly."""
+        return jsonify({"ok": True, **core.quick_fill_messages()})
+
+    @extension_endpoint("quick-fill-save", ["POST"])
+    def quick_fill_save(self) -> Response:
+        """POST endpoint: rewrite the quick fill messages from
+        the inline editor (one message per line)."""
+        data = request.get_json(force=True)
+        try:
+            result = core.save_quick_fill_messages(
+                str(data.get("text", ""))
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint
+    def stash_links(self) -> Response:
+        """GET endpoint: the stash action-row links (label,
+        url, match) from the config file beside the
+        file-submit queue; its path rides along so the
+        editor can show where to edit it directly."""
+        return jsonify({"ok": True, **core.stash_links()})
+
+    @extension_endpoint("stash-links-save", ["POST"])
+    def stash_links_save(self) -> Response:
+        """POST endpoint: rewrite the stash links from the
+        inline editor (one label | url | match per line)."""
+        data = request.get_json(force=True)
+        try:
+            result = core.save_stash_links(
+                str(data.get("text", ""))
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -429,12 +532,16 @@ class Inbound(FavaExtensionBase):
     @extension_endpoint("stash-selected", ["POST"])
     def stash_selected(self) -> Response:
         """POST endpoint: stash the selected files' changes
-        under a chosen name."""
+        under a chosen name. unstaged=True takes the
+        working-tree content instead of the staged layer."""
         data = request.get_json(force=True)
         paths = [str(p) for p in data.get("paths", [])]
         try:
             result = core.stash_selected(
-                self.picker_repo(), paths, str(data.get("name", ""))
+                self.picker_repo(),
+                paths,
+                str(data.get("name", "")),
+                unstaged=bool(data.get("unstaged")),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -484,12 +591,16 @@ class Inbound(FavaExtensionBase):
     def stash_add(self) -> Response:
         """POST endpoint: add the selected files' staged
         changes to an existing stash entry (the stash form's
-        target dropdown) instead of a new one."""
+        target dropdown) instead of a new one. unstaged=True
+        takes the working-tree content instead."""
         data = request.get_json(force=True)
         paths = [str(p) for p in data.get("paths", [])]
         try:
             result = core.stash_add(
-                self.picker_repo(), paths, str(data.get("target", ""))
+                self.picker_repo(),
+                paths,
+                str(data.get("target", "")),
+                unstaged=bool(data.get("unstaged")),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -804,6 +915,20 @@ class Inbound(FavaExtensionBase):
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
+    @extension_endpoint("commit-all", ["POST"])
+    def commit_all(self) -> Response:
+        """POST endpoint: commit every tracked change, staged
+        and unstaged together (git commit -a); untracked
+        files are not included."""
+        data = request.get_json(force=True, silent=True) or {}
+        try:
+            result = core.commit_all(
+                self.picker_repo(), str(data.get("message", ""))
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
     @extension_endpoint("entry-get", ["POST"])
     def entry_get(self) -> Response:
         """POST endpoint: one changed entry's parsed parts, for
@@ -1046,8 +1171,15 @@ class Inbound(FavaExtensionBase):
         staged = request.args.get("staged") == "1"
         commit = request.args.get("commit", "")
         stash = request.args.get("stash", "")
+        committed = request.args.get("committed") == "1"
         try:
-            if stash:
+            if committed:
+                # The file as committed at HEAD: inline preview
+                # of a document a stash's bean changes link to.
+                data = core.committed_file_bytes(
+                    self.picker_repo(), path
+                )
+            elif stash:
                 data = core.stash_file_bytes(
                     self.picker_repo(), stash, path
                 )
@@ -1064,7 +1196,11 @@ class Inbound(FavaExtensionBase):
         if data is None:
             return Response("not found", status=404)
         suffix = Path(path).suffix.lower()
-        mimetype = MIMETYPES.get(suffix, "application/octet-stream")
+        # Magic bytes win over the extension: a PDF named .png
+        # previews as a PDF (seen 2026-12-12).
+        mimetype = core.sniff_mimetype(data) or MIMETYPES.get(
+            suffix, "application/octet-stream"
+        )
         if suffix in core._HEIF_SUFFIXES:
             # Browsers (Safari on Apple hardware aside) cannot show
             # HEIC; serve a converted JPEG copy instead. If the
