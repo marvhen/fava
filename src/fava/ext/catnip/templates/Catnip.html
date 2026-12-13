@@ -1,0 +1,61 @@
+{% set data = extension.books_data() %}
+
+<h2 class="cn-title">Catnip</h2>
+
+<style>
+  :root { color-scheme: light; }
+  .cn-title { margin-bottom: 2px; }
+  #cn-status { margin: 2px 0; min-height: 0; }
+  .cn-error { color: #a00; font-weight: bold; }
+  .cn-meta { color: #666; font-size: 13px; }
+  .cn-book { display: flex; align-items: baseline; gap: 8px;
+             padding: 6px 0; font-size: 16px; }
+  .cn-book input { width: 18px; height: 18px; }
+  .cn-prefix { font-weight: bold; min-width: 3em; }
+  #cn-bar { display: flex; align-items: center; gap: 14px;
+            flex-wrap: wrap; margin: 10px 0; }
+  #cn-rebuild { padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  #cn-results { margin: 8px 0; padding-left: 1.2em; }
+  #cn-results li { margin: 4px 0; }
+  .cn-warn { color: #a60; }
+</style>
+
+<p class="cn-meta">
+  Concatenate a book's year files into one generated
+  <b>&lt;prefix&gt;All.bean</b> so search, queries and account
+  pages span every year. Transactions and balance assertions
+  carry over (only the earliest year's Opening Balances seeds
+  the file), so assertions check the true cumulative balance.
+  The year files stay the books of record. Rebuild after
+  booking new entries to refresh an All book.
+</p>
+
+<div id="cn-status"></div>
+
+<div id="cn-books">
+  {% for book in data["books"] %}
+  <label class="cn-book">
+    <input type="checkbox" class="cn-check" value="{{ book['prefix'] }}">
+    <span class="cn-prefix">{{ book['prefix'] }}</span>
+    <span>{{ book['year_range'] }}
+      <span class="cn-meta">({{ book['count'] }} year file{{ 's' if book['count'] != 1 }})</span>
+    </span>
+    <span class="cn-meta cn-all-state" id="cn-state-{{ book['prefix'] }}">
+      {% if book['all_exists'] %}
+      {{ book['prefix'] }}All.bean: {{ book['all_size_text'] }},
+      built {{ book['all_mtime_text'] }}
+      {% else %}
+      no {{ book['prefix'] }}All.bean yet
+      {% endif %}
+    </span>
+  </label>
+  {% endfor %}
+</div>
+
+<div id="cn-bar">
+  <button type="button" id="cn-rebuild">Rebuild checked</button>
+  <a href="#" id="cn-select-all">select all</a>
+  <a href="#" id="cn-select-none">select none</a>
+</div>
+
+<ul id="cn-results"></ul>
