@@ -501,6 +501,11 @@ export default {
                   pre.replaceChildren();
                   const a = document.createElement("a");
                   a.href = src;
+                  // data-remote: fava's router intercepts
+                  // same-host anchor clicks and would render
+                  // the file bytes as a page instead of
+                  // downloading (Marvin, 2026-12-13).
+                  a.setAttribute("data-remote", "");
                   a.textContent =
                     "Download the file as this commit left it";
                   pre.appendChild(a);
@@ -595,6 +600,7 @@ export default {
                   pre.replaceChildren();
                   const a = document.createElement("a");
                   a.href = src;
+                  a.setAttribute("data-remote", "");
                   a.textContent = "Download the file as this stash left it";
                   pre.appendChild(a);
                   return;
@@ -671,6 +677,7 @@ export default {
             } else {
               const a = document.createElement("a");
               a.href = src + "&download=1";
+              a.setAttribute("data-remote", "");
               a.textContent = "Download the committed file";
               pre.appendChild(a);
             }
@@ -3135,6 +3142,7 @@ export default {
           const a = document.createElement("a");
           a.href = `${url}&download=1`;
           a.setAttribute("download", "");
+          a.setAttribute("data-remote", "");
           a.textContent = `Download ${p}`;
           para.append(a);
           viewer.append(para);
