@@ -587,6 +587,21 @@ class Nest(FavaExtensionBase):
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
+    @extension_endpoint("stash-push-bottom", ["POST"])
+    def stash_push_bottom(self) -> Response:
+        """POST endpoint: send a stash to the bottom of the
+        revolving-door queue quietly -- activity marker only,
+        no log message (Marvin, 2026-12-13). Returns the new
+        queue order so the page re-sorts in place."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_push_bottom(
+                self.picker_repo(), str(data.get("hash", ""))
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
     @extension_endpoint("stash-add", ["POST"])
     def stash_add(self) -> Response:
         """POST endpoint: add the selected files' staged

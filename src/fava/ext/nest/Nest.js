@@ -1373,17 +1373,13 @@ export default {
     // selections. Cards the server no longer lists (or
     // stashes created since the page loaded) are left where
     // they are at the end; the next full load reconciles.
-    const reloadStashOrder = () =>
-      ctx.api.get("stash_order", {}).then((res) => {
-        if (!res.ok || !Array.isArray(res.order)) {
-          throw new Error(res.error ?? "stash order failed");
-        }
+    const applyStashOrder = (order) => {
         const rank = new Map(
-          res.order.map((hash, index) => [hash, index]),
+          order.map((hash, index) => [hash, index]),
         );
         const byRank = (hashOf) => (a, b) =>
-          (rank.get(hashOf(a)) ?? res.order.length) -
-          (rank.get(hashOf(b)) ?? res.order.length);
+          (rank.get(hashOf(a)) ?? order.length) -
+          (rank.get(hashOf(b)) ?? order.length);
         const list = document.getElementById("bp-stashes");
         if (list) {
           const cards = [...list.querySelectorAll(".bp-stash")];
@@ -1403,7 +1399,42 @@ export default {
           for (const option of options) select.append(option);
           select.value = selected;
         }
+    };
+    const reloadStashOrder = () =>
+      ctx.api.get("stash_order", {}).then((res) => {
+        if (!res.ok || !Array.isArray(res.order)) {
+          throw new Error(res.error ?? "stash order failed");
+        }
+        applyStashOrder(res.order);
       });
+    // Push to bottom (Marvin, 2026-12-13): the corner
+    // button on each stash card (visible collapsed too)
+    // quietly sends the stash to the bottom of the queue --
+    // no log message, no confirmation, no reload; cards
+    // re-sort in place like after a message send.
+    for (const link of document.querySelectorAll(
+      ".bp-stash-bottom",
+    )) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!(link instanceof HTMLElement)) return;
+        ctx.api
+          .post("stash-push-bottom", {
+            hash: link.dataset.hash ?? "",
+          })
+          .then((res) => {
+            if (res.ok && Array.isArray(res.order)) {
+              applyStashOrder(res.order);
+            } else {
+              say(res.error ?? "Operation failed.", true);
+            }
+          })
+          .catch(() => {
+            say("Operation failed.", true);
+          });
+      });
+    }
     const buildMessageControls = (context, onSent) => {
       const wrap = document.createElement("div");
       wrap.className = "bp-message-controls";

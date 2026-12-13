@@ -749,6 +749,13 @@ def stash_log_path(repo: Path, name: str) -> Path:
     return repo / STASH_LOG_DIR / stash_log_slug(name)
 
 
+def stash_activity_path(repo: Path, name: str) -> Path:
+    """Quiet queue-activity marker beside the log (Marvin,
+    2026-12-13): the push-to-bottom button updates this
+    timestamp only -- no log entry is added."""
+    return stash_log_path(repo, name).with_suffix(".activity")
+
+
 def _ensure_stash_logs_excluded(repo: Path) -> None:
     """Keep t/stash-logs/ out of git status (and so out of
     any commit) via the clone-local exclude file."""
@@ -940,7 +947,49 @@ def stash_last_activity(repo: Path, entry: dict):
             activity is None or stamp > activity
         ):
             activity = stamp
+    marker = stash_activity_path(repo, entry["name"])
+    if marker.is_file():
+        try:
+            stamp = datetime.fromisoformat(
+                marker.read_text(encoding="utf-8").strip()
+            )
+        except (OSError, ValueError):
+            stamp = None
+        if stamp is not None:
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            if activity is None or stamp > activity:
+                activity = stamp
     return activity
+
+
+def stash_push_bottom(repo: Path, commit: str) -> dict:
+    """Send a stash to the bottom of the revolving-door
+    queue quietly (Marvin, 2026-12-13): stamp its activity
+    marker now, add no log message. Returns the queue
+    order (commit hashes) after the move."""
+    from datetime import datetime
+
+    entry = next(
+        (e for e in stash_list(repo) if e["commit"] == commit),
+        None,
+    )
+    if entry is None:
+        raise BranchError("no such stash")
+    _ensure_stash_logs_excluded(repo)
+    marker = stash_activity_path(repo, entry["name"])
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    tmp = marker.with_suffix(".activity.tmp")
+    tmp.write_text(
+        datetime.now().astimezone().isoformat() + "\n",
+        encoding="utf-8",
+    )
+    tmp.replace(marker)
+    order = [
+        e["commit"]
+        for e in sort_stashes_queue(repo, stash_list(repo))
+    ]
+    return {"name": entry["name"], "order": order}
 
 
 def sort_stashes_queue(repo: Path, stashes: list[dict]) -> list[dict]:
@@ -1012,10 +1061,38 @@ def stash_log(repo: Path, name: str) -> dict | None:
 
 
 def stash_log_delete(repo: Path, name: str) -> None:
+    for path in (
+        stash_log_path(repo, name),
+        stash_activity_path(repo, name),
+    ):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _stash_activity_rename(
+    repo: Path, old_name: str, new_name: str
+) -> None:
+    src = stash_activity_path(repo, old_name)
+    if not src.is_file():
+        return
+    _ensure_stash_logs_excluded(repo)
+    dst = stash_activity_path(repo, new_name)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not dst.is_file():
+        src.replace(dst)
+        return
+    # Both exist: keep the later stamp.
     try:
-        stash_log_path(repo, name).unlink(missing_ok=True)
+        if src.read_text(encoding="utf-8") > dst.read_text(
+            encoding="utf-8"
+        ):
+            src.replace(dst)
+            return
     except OSError:
         pass
+    src.unlink(missing_ok=True)
 
 
 def stash_log_rename(repo: Path, old_name: str, new_name: str) -> None:
@@ -1024,6 +1101,7 @@ def stash_log_rename(repo: Path, old_name: str, new_name: str) -> None:
     merge the two newest-first rather than losing either."""
     if old_name == new_name:
         return
+    _stash_activity_rename(repo, old_name, new_name)
     src = stash_log_path(repo, old_name)
     if not src.is_file():
         return
