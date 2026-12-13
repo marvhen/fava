@@ -1407,34 +1407,6 @@ export default {
         }
         applyStashOrder(res.order);
       });
-    // Push to bottom (Marvin, 2026-12-13): the corner
-    // button on each stash card (visible collapsed too)
-    // quietly sends the stash to the bottom of the queue --
-    // no log message, no confirmation, no reload; cards
-    // re-sort in place like after a message send.
-    for (const link of document.querySelectorAll(
-      ".bp-stash-bottom",
-    )) {
-      link.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!(link instanceof HTMLElement)) return;
-        ctx.api
-          .post("stash-push-bottom", {
-            hash: link.dataset.hash ?? "",
-          })
-          .then((res) => {
-            if (res.ok && Array.isArray(res.order)) {
-              applyStashOrder(res.order);
-            } else {
-              say(res.error ?? "Operation failed.", true);
-            }
-          })
-          .catch(() => {
-            say("Operation failed.", true);
-          });
-      });
-    }
     const buildMessageControls = (context, onSent) => {
       const wrap = document.createElement("div");
       wrap.className = "bp-message-controls";
