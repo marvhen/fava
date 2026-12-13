@@ -1,0 +1,63 @@
+{% set data = extension.shelfie_data() %}
+
+<h2 class="sh-title">Shelfie</h2>
+
+<style>
+  :root { color-scheme: light; }
+  .sh-title { margin-bottom: 2px; }
+  .sh-meta { color: #666; font-size: 13px; overflow-wrap: anywhere; }
+  #sh-status { margin: 10px 0; min-height: 1.2em; overflow-wrap: anywhere; word-break: break-all; }
+  .sh-error { color: #a00; font-weight: bold; }
+  .sh-card { border: 1px solid #ccc; border-radius: 6px; margin: 8px 0; padding: 8px 10px; }
+  .sh-search { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-bottom: 6px; }
+  .sh-crumbs { font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; word-break: break-all; }
+  .sh-crumbs a { color: var(--link-color); text-decoration: none; cursor: pointer; padding: 4px 2px; }
+  .sh-count { color: #666; font-size: 13px; margin: 4px 0; }
+  .sh-results { max-height: 50vh; overflow: auto; border: 1px solid #e3e3e3; border-radius: 4px; }
+  .sh-results:empty { border: none; }
+  /* One full-width row per folder/file: the whole row is the
+     tap target and a long path wraps inside it, like
+     Inbound's stash file rows. */
+  a.sh-row { display: block; padding: 10px; font-size: 13px; line-height: 1.4; color: #222; text-decoration: none; overflow-wrap: anywhere; word-break: break-all; border-bottom: 1px solid #eee; cursor: pointer; }
+  a.sh-row:last-child { border-bottom: none; }
+  a.sh-folder { font-weight: bold; }
+  a.sh-row.sh-picked { background: hsla(203, 100%, 50%, 0.22); }
+  .sh-row-meta { color: #666; font-weight: normal; }
+  .sh-picked-name { font-size: 13px; margin: 8px 0 4px; overflow-wrap: anywhere; word-break: break-all; }
+  .sh-path-label { display: block; font-size: 12px; margin: 6px 0 2px; }
+  /* 16px like .sh-search above and Inbound's .bp-field
+     inputs: iOS WebKit auto-zooms the viewport when a
+     focused text control is under 16px, which at Marvin's
+     50% page zoom made the whole page pan left/right with
+     a horizontal scrollbar (2026-12-12). overflow-wrap
+     anywhere so a long unbreakable path segment wraps
+     inside the box instead of giving it its own
+     horizontal scrollbar. */
+  .sh-new-path { display: block; width: 100%; box-sizing: border-box; resize: vertical; margin-bottom: 6px; font-size: 16px; padding: 8px; overflow-wrap: anywhere; }
+  .sh-btn { padding: 4px 10px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
+  .sh-btn:disabled { opacity: 0.55; cursor: default; }
+  #sh-more { margin-top: 6px; }
+</style>
+
+<p class="sh-meta">
+  Browse the repository's folders, or search any file by name, then
+  rename or move it in place. A tracked file renames staged
+  (git mv) on <b>{{ data["branch"] }}</b>; doc references in the bean
+  files that point at it are updated and staged with it. Nothing is
+  committed. Bean files themselves cannot be renamed here.
+</p>
+
+<div id="sh-status"></div>
+
+<div class="sh-card">
+  <input type="text" id="sh-search" class="sh-search" placeholder="Search files by name or path" autocomplete="off">
+  <div class="sh-crumbs" id="sh-crumbs"></div>
+  <div class="sh-count" id="sh-count">Loading the file list…</div>
+  <div class="sh-results" id="sh-results"></div>
+  <button type="button" id="sh-more" class="sh-btn" hidden>Show more</button>
+  <div class="sh-picked-name" id="sh-picked">No file picked yet.</div>
+  <label class="sh-path-label" for="sh-new-path">New path</label>
+  <textarea id="sh-new-path" class="sh-new-path" rows="1" disabled></textarea>
+  <button type="button" id="sh-rename" class="sh-btn" disabled>Rename</button>
+  <button type="button" id="sh-clear" class="sh-btn" disabled>Clear</button>
+</div>
