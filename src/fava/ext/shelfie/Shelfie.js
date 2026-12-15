@@ -64,16 +64,47 @@ export default {
       render();
     };
 
+    // Open/Download on every file row (Marvin, 2026-12-15:
+    // search found the file but offered no way to open it).
+    // data-remote on both: fava's router intercepts same-host
+    // anchor clicks and would render the file bytes as a page
+    // instead of opening/downloading them (Nest, 2026-12-13).
+    const fileAction = (path, text, download) => {
+      const a = document.createElement("a");
+      a.href =
+        `file?path=${encodeURIComponent(path)}` +
+        (download ? "&download=1" : "");
+      a.className = "sh-row-act";
+      a.textContent = text;
+      a.setAttribute("data-remote", "");
+      if (download) {
+        a.setAttribute("download", "");
+      } else {
+        a.target = "_blank";
+        a.rel = "noopener";
+      }
+      return a;
+    };
+
     const fileRow = (path, label) => {
-      const row = document.createElement("a");
-      row.href = "#";
+      const row = document.createElement("div");
       row.className =
         path === pickedPath ? "sh-row sh-picked" : "sh-row";
-      row.textContent = label ?? path;
-      row.addEventListener("click", (event) => {
+      const name = document.createElement("a");
+      name.href = "#";
+      name.className = "sh-row-name";
+      name.textContent = label ?? path;
+      name.addEventListener("click", (event) => {
         event.preventDefault();
         pick(path);
       });
+      const acts = document.createElement("span");
+      acts.className = "sh-row-acts";
+      acts.append(
+        fileAction(path, "Open", false),
+        fileAction(path, "Download", true),
+      );
+      row.append(name, acts);
       return row;
     };
 

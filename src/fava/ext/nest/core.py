@@ -3851,6 +3851,29 @@ def all_repo_files(repo: Path) -> list[str]:
     return sorted(p for p in found if not _is_stash_log_path(p))
 
 
+def repo_file_bytes(repo: Path, path: str) -> bytes | None:
+    """Bytes of any file Shelfie lists, for open/download.
+
+    Only a path ``all_repo_files`` lists may be served --
+    tracked files plus untracked ones, never ignored files,
+    stash logs, or anything under .git -- and the working
+    tree's bytes win, so a modified or untracked file opens
+    as it currently is, not as HEAD left it. Returns None
+    when the path is not listed or no longer exists.
+    """
+    path = _normalize_rel_path(path)
+    if path == ".git" or path.startswith(".git/"):
+        raise BranchError(f"not a repository file: {path}")
+    if path not in set(all_repo_files(repo)):
+        return None
+    resolved = (repo / path).resolve()
+    if not resolved.is_relative_to(repo.resolve()):
+        raise BranchError(f"path escapes the repository: {path}")
+    if not resolved.is_file():
+        return None
+    return resolved.read_bytes()
+
+
 def _name_status(out: str) -> list[dict]:
     """Parse `git diff --name-status -z` output into change
     records. In -z mode a rename/copy record carries its old
@@ -3929,6 +3952,55 @@ def changed_file_bytes(repo: Path, path: str) -> bytes | None:
     if res.returncode != 0:
         return None
     return res.stdout
+
+
+_SERVE_MIMETYPES = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".svg": "image/svg+xml",
+    ".txt": "text/plain",
+    ".md": "text/plain",
+}
+
+
+def file_serve_parts(
+    path: str, data: bytes, download: bool
+) -> tuple[bytes, str, str | None]:
+    """Bytes, mimetype, and download filename for serving a file.
+
+    Shared by Nest's and Shelfie's ``file`` endpoints so the
+    two can never drift. Magic bytes win over the extension:
+    a PDF named .png previews as a PDF (seen 2026-12-12).
+    HEIC/HEIF serves as a converted JPEG copy -- browsers
+    (Safari on Apple hardware aside) cannot show HEIC -- and
+    a download of the converted bytes is named .jpg, since
+    that is what the bytes are. If the conversion ever
+    fails, the raw bytes serve as image/heic. The filename
+    is None unless ``download``: the URL carries the path in
+    its query string, so without a name the browser would
+    save the download as "file".
+    """
+    suffix = Path(path).suffix.lower()
+    mimetype = sniff_mimetype(data) or _SERVE_MIMETYPES.get(
+        suffix, "application/octet-stream"
+    )
+    if suffix in _HEIF_SUFFIXES:
+        try:
+            data = heif_to_jpeg(data)
+            mimetype = "image/jpeg"
+        except Exception:
+            mimetype = "image/heic"
+    name = None
+    if download:
+        name = Path(path).name
+        if suffix in _HEIF_SUFFIXES and mimetype == "image/jpeg":
+            name = str(Path(name).with_suffix(".jpg"))
+    return data, mimetype, name
 
 
 def heif_to_jpeg(data: bytes) -> bytes:

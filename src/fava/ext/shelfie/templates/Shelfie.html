@@ -15,13 +15,20 @@
   .sh-count { color: #666; font-size: 13px; margin: 4px 0; }
   .sh-results { max-height: 50vh; overflow: auto; border: 1px solid #e3e3e3; border-radius: 4px; }
   .sh-results:empty { border: none; }
-  /* One full-width row per folder/file: the whole row is the
-     tap target and a long path wraps inside it, like
-     Inbound's stash file rows. */
-  a.sh-row { display: block; padding: 10px; font-size: 13px; line-height: 1.4; color: #222; text-decoration: none; overflow-wrap: anywhere; word-break: break-all; border-bottom: 1px solid #eee; cursor: pointer; }
-  a.sh-row:last-child { border-bottom: none; }
+  /* One full-width row per folder/file: the name is the tap
+     target and a long path wraps inside it, like Nest's
+     stash file rows. File rows also carry Open/Download
+     actions pinned to the right (Marvin, 2026-12-15); the
+     name flexes and shrinks (min-width: 0) so a long path
+     wraps instead of pushing the actions off the row. */
+  .sh-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px; font-size: 13px; line-height: 1.4; color: #222; border-bottom: 1px solid #eee; }
+  .sh-row:last-child { border-bottom: none; }
+  a.sh-row { display: block; text-decoration: none; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; }
   a.sh-folder { font-weight: bold; }
-  a.sh-row.sh-picked { background: hsla(203, 100%, 50%, 0.22); }
+  .sh-row.sh-picked { background: hsla(203, 100%, 50%, 0.22); }
+  a.sh-row-name { flex: 1 1 auto; min-width: 0; color: #222; text-decoration: none; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; padding: 2px 0; }
+  .sh-row-acts { flex: 0 0 auto; white-space: nowrap; }
+  a.sh-row-act { display: inline-block; padding: 4px 10px; margin-left: 6px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; text-decoration: none; cursor: pointer; }
   .sh-row-meta { color: #666; font-weight: normal; }
   .sh-picked-name { font-size: 13px; margin: 8px 0 4px; overflow-wrap: anywhere; word-break: break-all; }
   .sh-path-label { display: block; font-size: 12px; margin: 6px 0 2px; }
@@ -40,8 +47,8 @@
 </style>
 
 <p class="sh-meta">
-  Browse the repository's folders, or search any file by name, then
-  rename or move it in place. A tracked file renames staged
+  Browse the repository's folders, or search any file by name, open
+  or download it from its row, then rename or move it in place. A tracked file renames staged
   (git mv) on <b>{{ data["branch"] }}</b>; doc references in the bean
   files that point at it are updated and staged with it. Nothing is
   committed. Bean files themselves cannot be renamed here.

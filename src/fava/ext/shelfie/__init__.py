@@ -19,6 +19,11 @@ Endpoints:
 
 - ``files`` (GET): every file in the repo, tracked plus
   untracked, for the search box.
+- ``file`` (GET, ?path=, &download=1): one listed file's
+  working-tree bytes, to open in the browser or download
+  (Marvin, 2026-12-15: search found the file but offered no
+  way to open it). Serving matches Nest's ``file`` endpoint
+  through the shared core helpers, HEIC-to-JPEG included.
 - ``file-rename`` (POST, {"path", "new_path"}): rename/move
   one file; returns the doc references updated and any
   warnings (ambiguous references left unchanged, bean files
@@ -33,6 +38,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from flask import Response
 from flask import jsonify
@@ -70,6 +76,37 @@ class Shelfie(FavaExtensionBase):
         return jsonify(
             {"ok": True, "files": core.all_repo_files(self.repo_path())}
         )
+
+    @extension_endpoint
+    def file(self) -> Response:
+        """GET endpoint: one listed file's bytes, to open or
+        download. Only paths the ``files`` list carries may
+        be served (core.repo_file_bytes enforces it)."""
+        path = request.args.get("path", "")
+        try:
+            data = core.repo_file_bytes(self.repo_path(), path)
+        except core.BranchError as err:
+            return Response(str(err), status=400)
+        if data is None:
+            return Response("not found", status=404)
+        data, mimetype, name = core.file_serve_parts(
+            path, data, request.args.get("download") == "1"
+        )
+        if name is not None:
+            fallback = (
+                name.encode("ascii", "ignore").decode().replace('"', "")
+            )
+            return Response(
+                data,
+                mimetype=mimetype,
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="{fallback}"; '
+                        f"filename*=UTF-8''{quote(name)}"
+                    )
+                },
+            )
+        return Response(data, mimetype=mimetype)
 
     @extension_endpoint("file-rename", ["POST"])
     def file_rename(self) -> Response:

@@ -43,20 +43,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from typing import Any
 
 
-MIMETYPES = {
-    ".pdf": "application/pdf",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".bmp": "image/bmp",
-    ".svg": "image/svg+xml",
-    ".txt": "text/plain",
-    ".md": "text/plain",
-}
-
-
 class Nest(FavaExtensionBase):
     """Change or create the branch fava is displaying."""
 
@@ -1195,29 +1181,10 @@ class Nest(FavaExtensionBase):
             return Response(str(err), status=400)
         if data is None:
             return Response("not found", status=404)
-        suffix = Path(path).suffix.lower()
-        # Magic bytes win over the extension: a PDF named .png
-        # previews as a PDF (seen 2026-12-12).
-        mimetype = core.sniff_mimetype(data) or MIMETYPES.get(
-            suffix, "application/octet-stream"
+        data, mimetype, name = core.file_serve_parts(
+            path, data, request.args.get("download") == "1"
         )
-        if suffix in core._HEIF_SUFFIXES:
-            # Browsers (Safari on Apple hardware aside) cannot show
-            # HEIC; serve a converted JPEG copy instead. If the
-            # conversion ever fails, fall back to the raw bytes.
-            try:
-                data = core.heif_to_jpeg(data)
-                mimetype = "image/jpeg"
-            except Exception:
-                mimetype = "image/heic"
-        if request.args.get("download") == "1":
-            # Name the download for the file itself: the URL
-            # carries the path in its query string, so without
-            # this the browser saves the download as "file".
-            name = Path(path).name
-            if suffix in core._HEIF_SUFFIXES and mimetype == "image/jpeg":
-                # The bytes are the converted JPEG, not HEIC.
-                name = str(Path(name).with_suffix(".jpg"))
+        if name is not None:
             fallback = (
                 name.encode("ascii", "ignore").decode().replace('"', "")
             )
