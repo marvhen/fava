@@ -5,6 +5,7 @@ export default {
   onExtensionPageLoad(ctx) {
     const status = document.getElementById("sh-status");
     const search = document.getElementById("sh-search");
+    const regexBox = document.getElementById("sh-regex");
     const crumbs = document.getElementById("sh-crumbs");
     const count = document.getElementById("sh-count");
     const results = document.getElementById("sh-results");
@@ -15,6 +16,7 @@ export default {
     const clearBtn = document.getElementById("sh-clear");
     if (
       !(search instanceof HTMLInputElement) ||
+      !(regexBox instanceof HTMLInputElement) ||
       !(crumbs instanceof HTMLElement) ||
       !(count instanceof HTMLElement) ||
       !(results instanceof HTMLElement) ||
@@ -39,7 +41,13 @@ export default {
     // folders from the repo root -- breadcrumb up-navigation,
     // folders first with their file counts, then files.
     // Typing switches to search: every word of the query must
-    // appear in the path, filename matches first. Listings
+    // appear in the path, filename matches first. With the
+    // Regex toggle on (Marvin, 2026-12-15) the whole query is
+    // one regular expression matched against the path instead,
+    // still case-insensitive like the word search; an invalid
+    // pattern says so and leaves the previous results up, so
+    // typing through a half-written pattern loses nothing.
+    // Listings
     // are capped (Show more raises the cap) so a folder with
     // thousands of files cannot hang the phone; the count
     // always says how many there are in total.
@@ -188,17 +196,22 @@ export default {
       moreBtn.hidden = total <= cap;
     };
 
-    const renderSearch = (query) => {
-      const words = query.split(/\s+/);
-      const matches = files.filter((p) => {
-        const hay = p.toLowerCase();
-        return words.every((w) => hay.includes(w));
-      });
+    const renderSearch = (query, regex) => {
+      const words = regex ? null : query.split(/\s+/);
+      const matches = files.filter((p) =>
+        regex
+          ? regex.test(p)
+          : words.every((w) => p.toLowerCase().includes(w)),
+      );
+      const nameHit = (p) => {
+        const name = p.split("/").pop() ?? "";
+        return regex
+          ? regex.test(name)
+          : words.every((w) => name.toLowerCase().includes(w));
+      };
       matches.sort((a, b) => {
-        const aName = (a.split("/").pop() ?? "").toLowerCase();
-        const bName = (b.split("/").pop() ?? "").toLowerCase();
-        const aHit = words.every((w) => aName.includes(w)) ? 0 : 1;
-        const bHit = words.every((w) => bName.includes(w)) ? 0 : 1;
+        const aHit = nameHit(a) ? 0 : 1;
+        const bHit = nameHit(b) ? 0 : 1;
         return aHit - bHit || a.localeCompare(b);
       });
       count.textContent = matches.length
@@ -212,12 +225,25 @@ export default {
     };
 
     const render = () => {
+      if (!files) return;
+      const raw = search.value.trim();
+      let regex = null;
+      if (raw && regexBox.checked) {
+        try {
+          regex = new RegExp(raw, "i");
+        } catch (err) {
+          // Keep the previous results; only the count line
+          // reports the bad pattern.
+          count.textContent = `Invalid regex: ${err.message}`;
+          count.className = "sh-count sh-error";
+          return;
+        }
+      }
+      count.className = "sh-count";
       results.replaceChildren();
       renderCrumbs();
-      if (!files) return;
-      const query = search.value.trim().toLowerCase();
-      if (query) {
-        renderSearch(query);
+      if (raw) {
+        renderSearch(regex ? raw : raw.toLowerCase(), regex);
       } else {
         renderBrowse();
       }
@@ -238,6 +264,14 @@ export default {
     search.addEventListener("input", () => {
       cap = PAGE;
       render();
+    });
+    regexBox.addEventListener("change", () => {
+      cap = PAGE;
+      search.placeholder = regexBox.checked
+        ? "Search files by regex"
+        : "Search files by name or path";
+      render();
+      search.focus();
     });
     moreBtn.addEventListener("click", () => {
       cap += PAGE;

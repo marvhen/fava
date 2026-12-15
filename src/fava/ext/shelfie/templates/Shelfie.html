@@ -9,7 +9,14 @@
   #sh-status { margin: 10px 0; min-height: 1.2em; overflow-wrap: anywhere; word-break: break-all; }
   .sh-error { color: #a00; font-weight: bold; }
   .sh-card { border: 1px solid #ccc; border-radius: 6px; margin: 8px 0; padding: 8px 10px; }
-  .sh-search { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; margin-bottom: 6px; }
+  .sh-search-row { display: flex; align-items: stretch; gap: 6px; margin-bottom: 6px; }
+  .sh-search { flex: 1 1 auto; min-width: 0; box-sizing: border-box; font-size: 16px; padding: 8px; }
+  /* Regex toggle beside the search box (Marvin, 2026-12-15):
+     a labelled checkbox so its state is visible at a glance;
+     checked gets a filled, bold look on top of the tick. */
+  .sh-regex { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; white-space: nowrap; }
+  .sh-regex:has(input:checked) { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
+  .sh-regex input { margin: 0; cursor: pointer; }
   .sh-crumbs { font-size: 13px; margin: 4px 0; overflow-wrap: anywhere; word-break: break-all; }
   .sh-crumbs a { color: var(--link-color); text-decoration: none; cursor: pointer; padding: 4px 2px; }
   .sh-count { color: #666; font-size: 13px; margin: 4px 0; }
@@ -57,7 +64,10 @@
 <div id="sh-status"></div>
 
 <div class="sh-card">
-  <input type="text" id="sh-search" class="sh-search" placeholder="Search files by name or path" autocomplete="off">
+  <div class="sh-search-row">
+    <input type="text" id="sh-search" class="sh-search" placeholder="Search files by name or path" autocomplete="off">
+    <label class="sh-regex" title="Treat the search text as a regular expression"><input type="checkbox" id="sh-regex">Regex&nbsp;.*</label>
+  </div>
   <div class="sh-crumbs" id="sh-crumbs"></div>
   <div class="sh-count" id="sh-count">Loading the file list…</div>
   <div class="sh-results" id="sh-results"></div>
