@@ -5,9 +5,18 @@
 <style>
   :root { color-scheme: light; }
   .bp-conflict { background: #f8d7da; border: 1px solid #d39a9f; border-radius: 6px; padding: 8px 10px; margin: 10px 0; }
-  #bp-branch-select { max-width: calc(100vw - 100px); }
+  /* Branch row: the select must never size to its longest
+     option ("b12 (current) — N commit(s) ahead of main").
+     The old max-width: calc(100vw - 100px) ignored the
+     fava sidebar/content offset, so select + buttons ran
+     past the right edge and the page scrolled sideways
+     (Marvin, 2026-12-16). Flex row instead: select takes
+     the remaining width and may shrink below its content
+     (min-width: 0), buttons wrap under it when tight. */
+  .bp-branch-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; box-sizing: border-box; }
+  #bp-branch-select { flex: 1 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
   @media (max-width: 768px) {
-    #bp-branch-select { display: block; width: 100%; max-width: none; box-sizing: border-box; margin-bottom: 6px; }
+    #bp-branch-select { flex-basis: 100%; }
     .bp-move-select { display: block; width: 100%; box-sizing: border-box; margin-bottom: 6px; }
   }
   .bp-meta { color: #666; font-size: 13px; overflow-wrap: anywhere; }
@@ -335,7 +344,7 @@
 <div id="bp-status"></div>
 
 
-<p>
+<p class="bp-branch-row">
   <select id="bp-branch-select">
     {% for branch in data["branches"] %}
     <option value="{{ branch["name"] }}"{% if branch["current"] %} selected{% endif %}{% if branch["deletable"] %} data-deletable="1"{% endif %}>{{ branch["name"] }}{% if branch["current"] %} (current){% endif %} — {% if branch["commits_ahead"] %}{{ branch["commits_ahead"] }} commit(s) ahead of main{% else %}at main's tip{% endif %}</option>
