@@ -1145,6 +1145,50 @@ export default {
         // Storage unavailable; the toggle still works.
       }
     };
+    // Readiness badges (Marvin, 2026-12-17): tapping a
+    // badge flips its does-not-apply mark (black/white);
+    // tapping again restores satisfied/unsatisfied. The
+    // mark persists server-side by stash name and does not
+    // touch the stash or its log, so queue order is stable.
+    for (const btn of document.querySelectorAll(".bp-badge")) {
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!(btn instanceof HTMLButtonElement)) return;
+        btn.disabled = true;
+        ctx.api
+          .post("stash-badge-na", {
+            name: btn.dataset.name ?? "",
+            badge: btn.dataset.badge ?? "",
+          })
+          .then((res) => {
+            btn.disabled = false;
+            if (!res.ok) {
+              say(res.error ?? "Badge update failed.", true);
+              return;
+            }
+            const state = res.na
+              ? "na"
+              : btn.dataset.satisfied === "1"
+                ? "satisfied"
+                : "unsatisfied";
+            btn.dataset.state = state;
+            btn.classList.remove(
+              "bp-badge-na",
+              "bp-badge-satisfied",
+              "bp-badge-unsatisfied",
+            );
+            btn.classList.add(`bp-badge-${state}`);
+            btn.title =
+              `${btn.dataset.label ?? ""}: ${state} ` +
+              "(tap to toggle does-not-apply)";
+          })
+          .catch(() => {
+            btn.disabled = false;
+            say("Badge update failed.", true);
+          });
+      });
+    }
     for (const link of document.querySelectorAll(".bp-stash-toggle")) {
       link.addEventListener("click", (event) => {
         event.preventDefault();

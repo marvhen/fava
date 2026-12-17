@@ -1398,6 +1398,173 @@ def stash_linked_docs(
                 )
     return linked
 
+# Stash readiness badges (Marvin, 2026-12-17): after each
+# stash's name, small circular badges say whether the stash
+# looks ready to commit. P = a Plaid posted line is present
+# (a plaid-n line without [pending] in a bean block the stash
+# touches); R = a receipt/document is present (a non-bean
+# file in the stash, a linked committed doc, or a doc-n
+# reference in a touched block resolving to a file in the
+# stash or committed at HEAD). Satisfied shows in color
+# (P purple, R red, white letter); unsatisfied is gray with
+# a black letter. Marvin can mark a badge does-not-apply
+# (black, white letter) by tapping it; that choice persists
+# per stash NAME (names survive rebuilds) in
+# ~/.branch-review/stash-badge-na.json and touches neither
+# the stash nor its log, so the revolving-door queue order
+# does not change.
+BADGE_NA_PATH = (
+    Path.home() / ".branch-review" / "stash-badge-na.json"
+)
+_BADGE_LETTERS = ("P", "R")
+_PLAID_META_RE = re.compile(r'^\s+plaid-\d+:\s*"(.*)"\s*$')
+
+
+def _badge_na_map() -> dict[str, list[str]]:
+    try:
+        data = json.loads(
+            BADGE_NA_PATH.read_text(errors="replace")
+        )
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for name, letters in data.items():
+        if isinstance(name, str) and isinstance(letters, list):
+            kept = [
+                letter for letter in letters
+                if letter in _BADGE_LETTERS
+            ]
+            if kept:
+                out[name] = kept
+    return out
+
+
+def _write_badge_na_map(data: dict[str, list[str]]) -> None:
+    BADGE_NA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = BADGE_NA_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(BADGE_NA_PATH)
+
+
+def stash_badge_toggle_na(name: str, badge: str) -> dict:
+    """Flip one badge's does-not-apply mark for a stash."""
+    if badge not in _BADGE_LETTERS:
+        raise BranchError(f"unknown badge: {badge}")
+    data = _badge_na_map()
+    letters = data.get(name, [])
+    if badge in letters:
+        letters = [letter for letter in letters if letter != badge]
+    else:
+        letters = sorted([*letters, badge])
+    if letters:
+        data[name] = letters
+    else:
+        data.pop(name, None)
+    _write_badge_na_map(data)
+    return {"name": name, "badge": badge, "na": badge in letters}
+
+
+def stash_badge_na_rename(old_name: str, new_name: str) -> None:
+    data = _badge_na_map()
+    if old_name in data and old_name != new_name:
+        data[new_name] = data.pop(old_name)
+        try:
+            _write_badge_na_map(data)
+        except OSError:
+            pass
+
+
+def stash_badges(
+    repo: Path,
+    entry: dict,
+    files: list[dict],
+    linked_docs: list[dict],
+) -> list[dict]:
+    """The P and R readiness badges for one stash card."""
+    plaid = False
+    receipt = bool(linked_docs) or any(
+        not f["path"].endswith(".bean") and f["status"] != "D"
+        for f in files
+    )
+    in_stash = {f["path"] for f in files}
+    in_stash |= {
+        f["path"][2:]
+        for f in files
+        if f["path"].startswith("t/f/")
+    }
+    commit = entry["commit"]
+    for f in files:
+        bean_path = f["path"]
+        if not bean_path.endswith(".bean") or f["status"] == "D":
+            continue
+        text = _rev_text(repo, commit, bean_path)
+        if text is None and f["status"] == "U":
+            text = _rev_text(repo, f"{commit}^3", bean_path)
+        if not text:
+            continue
+        base_path = bean_path
+        if f["status"][:1] in ("R", "C"):
+            out = _git(
+                repo, "diff", "--name-status", "-M",
+                f"{commit}^1", commit, "--", bean_path,
+            ).stdout
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3 and parts[2] == bean_path:
+                    base_path = parts[1]
+        base = (
+            None
+            if f["status"] in ("A", "U")
+            else _rev_text(repo, f"{commit}^1", base_path)
+        )
+        untouched: dict[tuple[str, bool], int] = {}
+        if base is not None:
+            for b in _split_blocks(base):
+                key = (b["text"], b["eol"])
+                untouched[key] = untouched.get(key, 0) + 1
+        for block in _split_blocks(text):
+            key = (block["text"], block["eol"])
+            if untouched.get(key):
+                untouched[key] -= 1
+                continue
+            summary = _block_summary(block["text"])
+            for line in block["text"].split("\n"):
+                m = _PLAID_META_RE.match(line)
+                if m and "[pending]" not in m.group(1):
+                    plaid = True
+                d = _DOC_META_RE.match(line)
+                if d and d.group(3).strip():
+                    path = _resolve_doc_value(
+                        bean_path, summary["payee"], d.group(3)
+                    )
+                    if path and (
+                        path in in_stash
+                        or _committed_at_head(repo, path)
+                    ):
+                        receipt = True
+    na = _badge_na_map().get(entry["name"], [])
+
+    def badge(letter: str, label: str, satisfied: bool) -> dict:
+        if letter in na:
+            state = "na"
+        elif satisfied:
+            state = "satisfied"
+        else:
+            state = "unsatisfied"
+        return {
+            "letter": letter,
+            "label": label,
+            "state": state,
+            "satisfied": satisfied,
+        }
+
+    return [
+        badge("P", "Plaid posted line", plaid),
+        badge("R", "Receipt/document", receipt),
+    ]
+
 
 def committed_file_bytes(repo: Path, path: str) -> bytes:
     """Bytes of a file as committed at HEAD, for inline preview
@@ -3402,6 +3569,7 @@ def stash_rename(repo: Path, commit: str, new_name: str) -> dict:
     message = f"On {branch}: {new_name}" if branch else new_name
     new_commit = _replace_stash(repo, commit, message=message)
     stash_log_rename(repo, entry["name"], new_name)
+    stash_badge_na_rename(entry["name"], new_name)
     return {"name": new_name, "hash": new_commit}
 
 

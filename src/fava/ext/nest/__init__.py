@@ -79,6 +79,9 @@ class Nest(FavaExtensionBase):
             entry["links"] = core.stash_links_for(
                 entry["name"], links
             )
+            entry["badges"] = core.stash_badges(
+                repo, entry, entry["files"], entry["linked_docs"]
+            )
             # Every stash shows at least its creation
             # message; rendering backfills it if missing.
             entry["log"] = core.stash_log_for_stash(repo, entry)
@@ -587,6 +590,22 @@ class Nest(FavaExtensionBase):
                 paths,
                 str(data.get("target", "")),
                 unstaged=bool(data.get("unstaged")),
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-badge-na", ["POST"])
+    def stash_badge_na(self) -> Response:
+        """POST endpoint: flip a readiness badge's
+        does-not-apply mark for a stash (by name). Touches
+        neither the stash nor its log, so the queue order
+        does not change."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_badge_toggle_na(
+                str(data.get("name", "")),
+                str(data.get("badge", "")),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
