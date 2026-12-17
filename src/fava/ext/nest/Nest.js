@@ -1146,10 +1146,14 @@ export default {
       }
     };
     // Readiness badges (Marvin, 2026-12-17): tapping a
-    // badge flips its does-not-apply mark (black/white);
-    // tapping again restores its traffic color. The
-    // mark persists server-side by stash name and does not
-    // touch the stash or its log, so queue order is stable.
+    // badge cycles a manual override through every state:
+    // auto -> red -> yellow -> green -> does-not-apply
+    // (gray, white letter) -> back to auto. A manual
+    // badge carries a ring (bp-badge-manual) so it reads
+    // as manual even when its color matches auto. The
+    // override persists server-side by stash name and does
+    // not touch the stash or its log, so queue order is
+    // stable.
     for (const btn of document.querySelectorAll(".bp-badge")) {
       btn.addEventListener("click", (event) => {
         event.preventDefault();
@@ -1157,7 +1161,7 @@ export default {
         if (!(btn instanceof HTMLButtonElement)) return;
         btn.disabled = true;
         ctx.api
-          .post("stash-badge-na", {
+          .post("stash-badge-cycle", {
             name: btn.dataset.name ?? "",
             badge: btn.dataset.badge ?? "",
           })
@@ -1167,8 +1171,9 @@ export default {
               say(res.error ?? "Badge update failed.", true);
               return;
             }
-            const state = res.na
-              ? "na"
+            const manual = res.override != null;
+            const state = manual
+              ? res.override
               : (btn.dataset.baseState ?? "red");
             btn.dataset.state = state;
             btn.classList.remove(
@@ -1178,9 +1183,11 @@ export default {
               "bp-badge-red",
             );
             btn.classList.add(`bp-badge-${state}`);
+            btn.classList.toggle("bp-badge-manual", manual);
             btn.title =
               `${btn.dataset.label ?? ""}: ${state} ` +
-              "(tap to toggle does-not-apply)";
+              `(${manual ? "manual" : "auto"}; tap to cycle ` +
+              "red, yellow, green, does-not-apply, auto)";
           })
           .catch(() => {
             btn.disabled = false;

@@ -1417,16 +1417,22 @@ def stash_linked_docs(
 # document counts as a receipt, so an alert from an
 # unlisted sender with no "alert" in its filename will
 # show green -- flag for Marvin if that bites.
-# Marvin can mark a badge does-not-apply (black, white
-# letter) by tapping it; that choice persists per stash
-# NAME (names survive rebuilds) in
-# ~/.branch-review/stash-badge-na.json and touches neither
-# the stash nor its log, so the revolving-door queue order
-# does not change.
+# Tapping a badge cycles a manual override through every
+# state (Marvin, 2026-12-17): auto (the computed traffic
+# color) -> red -> yellow -> green -> na (does-not-apply,
+# gray with a white letter) -> back to auto. The override
+# persists per stash NAME (names survive rebuilds) in
+# ~/.branch-review/stash-badge-na.json (the original
+# does-not-apply file; its old {name: ["P"]} list form is
+# read as an na override) and touches neither the stash
+# nor its log, so the revolving-door queue order does not
+# change. A manual badge carries a ring in the page so it
+# is distinguishable from auto even at the same color.
 BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
 _BADGE_LETTERS = ("P", "R")
+_BADGE_CYCLE = ("red", "yellow", "green", "na")
 _PLAID_META_RE = re.compile(r'^\s+plaid-\d+:\s*"(.*)"\s*$')
 _ALERT_MARKERS = (
     b"alert.ally.com",
@@ -1438,7 +1444,7 @@ _ALERT_MARKERS = (
 _alert_cache: dict[tuple[str, str], bool] = {}
 
 
-def _badge_na_map() -> dict[str, list[str]]:
+def _badge_override_map() -> dict[str, dict[str, str]]:
     try:
         data = json.loads(
             BADGE_NA_PATH.read_text(errors="replace")
@@ -1447,49 +1453,81 @@ def _badge_na_map() -> dict[str, list[str]]:
         return {}
     if not isinstance(data, dict):
         return {}
-    out: dict[str, list[str]] = {}
-    for name, letters in data.items():
-        if isinstance(name, str) and isinstance(letters, list):
-            kept = [
-                letter for letter in letters
+    out: dict[str, dict[str, str]] = {}
+    for name, value in data.items():
+        if not isinstance(name, str):
+            continue
+        kept: dict[str, str] = {}
+        if isinstance(value, list):
+            # Original form: letters marked does-not-apply.
+            kept = {
+                letter: "na"
+                for letter in value
                 if letter in _BADGE_LETTERS
-            ]
-            if kept:
-                out[name] = kept
+            }
+        elif isinstance(value, dict):
+            kept = {
+                letter: state
+                for letter, state in value.items()
+                if letter in _BADGE_LETTERS
+                and state in _BADGE_CYCLE
+            }
+        if kept:
+            out[name] = kept
     return out
 
 
-def _write_badge_na_map(data: dict[str, list[str]]) -> None:
+def _write_badge_override_map(
+    data: dict[str, dict[str, str]],
+) -> None:
     BADGE_NA_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = BADGE_NA_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     tmp.replace(BADGE_NA_PATH)
 
 
-def stash_badge_toggle_na(name: str, badge: str) -> dict:
-    """Flip one badge's does-not-apply mark for a stash."""
+def stash_badge_cycle(name: str, badge: str) -> dict:
+    """Advance one badge's manual override to the next
+    state in the tap cycle: auto -> red -> yellow ->
+    green -> na -> auto. Returns the new override (None
+    when back to auto)."""
     if badge not in _BADGE_LETTERS:
         raise BranchError(f"unknown badge: {badge}")
-    data = _badge_na_map()
-    letters = data.get(name, [])
-    if badge in letters:
-        letters = [letter for letter in letters if letter != badge]
+    data = _badge_override_map()
+    overrides = data.get(name, {})
+    current = overrides.get(badge)
+    if current is None:
+        nxt: str | None = _BADGE_CYCLE[0]
     else:
-        letters = sorted([*letters, badge])
-    if letters:
-        data[name] = letters
+        idx = _BADGE_CYCLE.index(current)
+        nxt = (
+            _BADGE_CYCLE[idx + 1]
+            if idx + 1 < len(_BADGE_CYCLE)
+            else None
+        )
+    if nxt is None:
+        overrides.pop(badge, None)
+    else:
+        overrides[badge] = nxt
+    if overrides:
+        data[name] = overrides
     else:
         data.pop(name, None)
-    _write_badge_na_map(data)
-    return {"name": name, "badge": badge, "na": badge in letters}
+    _write_badge_override_map(data)
+    return {
+        "name": name,
+        "badge": badge,
+        "override": nxt,
+        "manual": nxt is not None,
+    }
 
 
 def stash_badge_na_rename(old_name: str, new_name: str) -> None:
-    data = _badge_na_map()
+    data = _badge_override_map()
     if old_name in data and old_name != new_name:
         data[new_name] = data.pop(old_name)
         try:
-            _write_badge_na_map(data)
+            _write_badge_override_map(data)
         except OSError:
             pass
 
@@ -1539,10 +1577,11 @@ def stash_badges(
 ) -> list[dict]:
     """The P and R readiness badges for one stash card.
 
-    Each badge's state is green/yellow/red, or na when
-    Marvin marked it does-not-apply; base_state keeps the
-    traffic color underneath the na mark for the tap
-    toggle in the page.
+    Each badge's state is its manual override when Marvin
+    tapped one in (red/yellow/green/na), else the computed
+    traffic color; base_state keeps the computed color so
+    the page can show it again when the cycle returns to
+    auto, and manual says whether an override is in force.
     """
     plaid_level = 0  # 0 none, 1 pending only, 2 posted
     doc_paths: list[str] = []
@@ -1623,16 +1662,18 @@ def stash_badges(
         else:
             receipt_level = 2
             break
-    na = _badge_na_map().get(entry["name"], [])
+    overrides = _badge_override_map().get(entry["name"], {})
     states = {0: "red", 1: "yellow", 2: "green"}
 
     def badge(letter: str, label: str, level: int) -> dict:
         base_state = states[level]
+        override = overrides.get(letter)
         return {
             "letter": letter,
             "label": label,
-            "state": "na" if letter in na else base_state,
+            "state": override or base_state,
             "base_state": base_state,
+            "manual": override is not None,
             "satisfied": level == 2,
         }
 

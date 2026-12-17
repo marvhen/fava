@@ -186,14 +186,17 @@
      2026-12-17): P = Plaid, R = receipt/document, no A
      badge. Traffic signal: green complete, yellow
      partially completed, red not satisfied; does-not-apply
-     black with a white letter. Tapping a badge flips
-     does-not-apply. */
+     gray with a white letter. Tapping a badge cycles a
+     manual override auto -> red -> yellow -> green ->
+     does-not-apply -> auto; a manual badge carries a ring
+     so it reads as manual even at the auto color. */
   .bp-badges { display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; margin-left: 6px; white-space: nowrap; }
   .bp-badge { width: 20px; height: 20px; border-radius: 50%; border: none; padding: 0; font-size: 11px; font-weight: bold; line-height: 20px; text-align: center; cursor: pointer; background: #c0392b; color: #fff; }
   .bp-badge.bp-badge-green { background: #1e8449; color: #fff; }
   .bp-badge.bp-badge-yellow { background: #f1c40f; color: #000; }
   .bp-badge.bp-badge-red { background: #c0392b; color: #fff; }
-  .bp-badge.bp-badge-na { background: #000; color: #fff; }
+  .bp-badge.bp-badge-na { background: #808080; color: #fff; }
+  .bp-badge.bp-badge-manual { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #333; }
   .bp-stash .bp-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 0; white-space: normal; }
   .bp-stash .bp-actions a { margin-right: 0; }
   /* A stashed file is one full-width button: the whole row
@@ -566,7 +569,7 @@
 <div id="bp-stashes" hidden>
   {% for stash in data["stashes"] %}
   <div class="bp-stash" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">
-    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a><span class="bp-badges">{% for badge in stash["badges"] %}<button type="button" class="bp-badge bp-badge-{{ badge["letter"] | lower }} bp-badge-{{ badge["state"] }}" data-name="{{ stash["name"] }}" data-badge="{{ badge["letter"] }}" data-state="{{ badge["state"] }}" data-base-state="{{ badge["base_state"] }}" data-label="{{ badge["label"] }}" title="{{ badge["label"] }}: {{ badge["state"] }} (tap to toggle does-not-apply)">{{ badge["letter"] }}</button>{% endfor %}</span></div>
+    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a><span class="bp-badges">{% for badge in stash["badges"] %}<button type="button" class="bp-badge bp-badge-{{ badge["letter"] | lower }} bp-badge-{{ badge["state"] }}{% if badge["manual"] %} bp-badge-manual{% endif %}" data-name="{{ stash["name"] }}" data-badge="{{ badge["letter"] }}" data-state="{{ badge["state"] }}" data-base-state="{{ badge["base_state"] }}" data-label="{{ badge["label"] }}" title="{{ badge["label"] }}: {{ badge["state"] }} ({% if badge["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, auto)">{{ badge["letter"] }}</button>{% endfor %}</span></div>
     <div class="bp-stash-body" hidden>
     <span class="bp-actions"><a href="#" class="bp-doc-op bp-stash-pop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply</a><a href="#" class="bp-doc-op bp-stash-apply-commit" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply &amp; Commit</a><a href="#" class="bp-doc-op bp-stash-rename" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-drop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">drop</a><a href="#" class="bp-doc-op bp-plaid-toggle">Plaid transactions</a><span class="bp-stash-links">{% for link in stash["links"]["prominent"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link-prominent">{{ link["label"] }}</a>{% endfor %}<details class="bp-links-menu"><summary>Links</summary><span class="bp-links-panel">{% for link in stash["links"]["menu"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link">{{ link["label"] }}</a>{% endfor %}<a href="#" class="bp-doc-op bp-links-edit">Edit links</a></span></details></span>{% if stash["name"] == "ReceiptDrop" %}<a href="#" class="bp-doc-op bp-stash-submit-all" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Submit to Muse</a>{% endif %}</span>
     <div class="bp-stash-log" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}"><div class="bp-commit-files bp-stash-log-latest"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ stash["log"]["latest"] }}</a></div><div class="bp-stash-log-thread" hidden><div class="bp-stash-log-entries">{% for entry in stash["log"]["entries"] %}<div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ entry }}</a></div>{% endfor %}</div><div class="bp-stash-log-controls"></div></div></div>

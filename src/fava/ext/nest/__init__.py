@@ -595,15 +595,16 @@ class Nest(FavaExtensionBase):
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-badge-na", ["POST"])
-    def stash_badge_na(self) -> Response:
-        """POST endpoint: flip a readiness badge's
-        does-not-apply mark for a stash (by name). Touches
-        neither the stash nor its log, so the queue order
-        does not change."""
+    @extension_endpoint("stash-badge-cycle", ["POST"])
+    def stash_badge_cycle(self) -> Response:
+        """POST endpoint: advance a readiness badge's
+        manual override one step in the tap cycle (auto ->
+        red -> yellow -> green -> na -> auto) for a stash
+        (by name). Touches neither the stash nor its log,
+        so the queue order does not change."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_badge_toggle_na(
+            result = core.stash_badge_cycle(
                 str(data.get("name", "")),
                 str(data.get("badge", "")),
             )
