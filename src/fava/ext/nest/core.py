@@ -1426,8 +1426,8 @@ def stash_linked_docs(
 # does-not-apply file; its old {name: ["P"]} list form is
 # read as an na override) and touches neither the stash
 # nor its log, so the revolving-door queue order does not
-# change. A manual badge carries a ring in the page so it
-# is distinguishable from auto even at the same color.
+# change. Manual vs auto is told apart only by the badge
+# title in the page; no ring/border (Marvin, 2026-12-17).
 BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )

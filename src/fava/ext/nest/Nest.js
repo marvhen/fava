@@ -1148,9 +1148,9 @@ export default {
     // Readiness badges (Marvin, 2026-12-17): tapping a
     // badge cycles a manual override through every state:
     // auto -> red -> yellow -> green -> does-not-apply
-    // (gray, white letter) -> back to auto. A manual
-    // badge carries a ring (bp-badge-manual) so it reads
-    // as manual even when its color matches auto. The
+    // (gray, white letter) -> back to auto. Manual vs
+    // auto is told apart only by the badge title; no
+    // ring/border (Marvin, 2026-12-17). The
     // override persists server-side by stash name and does
     // not touch the stash or its log, so queue order is
     // stable.
@@ -1183,7 +1183,6 @@ export default {
               "bp-badge-red",
             );
             btn.classList.add(`bp-badge-${state}`);
-            btn.classList.toggle("bp-badge-manual", manual);
             btn.title =
               `${btn.dataset.label ?? ""}: ${state} ` +
               `(${manual ? "manual" : "auto"}; tap to cycle ` +
