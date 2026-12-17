@@ -43,6 +43,7 @@ import re
 import subprocess
 import sys
 import time
+import zlib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -1398,18 +1399,27 @@ def stash_linked_docs(
                 )
     return linked
 
-# Stash readiness badges (Marvin, 2026-12-17): after each
-# stash's name, small circular badges say whether the stash
-# looks ready to commit. P = a Plaid posted line is present
-# (a plaid-n line without [pending] in a bean block the stash
-# touches); R = a receipt/document is present (a non-bean
-# file in the stash, a linked committed doc, or a doc-n
-# reference in a touched block resolving to a file in the
-# stash or committed at HEAD). Satisfied shows in color
-# (P purple, R red, white letter); unsatisfied is gray with
-# a black letter. Marvin can mark a badge does-not-apply
-# (black, white letter) by tapping it; that choice persists
-# per stash NAME (names survive rebuilds) in
+# Stash readiness badges (Marvin, 2026-12-17, revised same
+# day): after each stash's name, small circular badges say
+# whether the stash looks ready to commit, traffic-signal
+# style. P = Plaid, R = receipt/document; no A badge.
+# Green = complete, yellow = partially completed (slow
+# down), red = not satisfied (stop):
+#   P green: a plaid-n line without [pending] in a bean
+#     block the stash touches; yellow: only [pending]
+#     plaid lines; red: no plaid line.
+#   R green: a real receipt/document; yellow: only an
+#     alert document; red: no document.
+# Alert vs receipt is a heuristic (no marker exists in the
+# books): a document counts as an alert when its filename
+# contains "alert" or its bytes carry a known alert-sender
+# marker (Ally/Privacy alert mail). Anything else with a
+# document counts as a receipt, so an alert from an
+# unlisted sender with no "alert" in its filename will
+# show green -- flag for Marvin if that bites.
+# Marvin can mark a badge does-not-apply (black, white
+# letter) by tapping it; that choice persists per stash
+# NAME (names survive rebuilds) in
 # ~/.branch-review/stash-badge-na.json and touches neither
 # the stash nor its log, so the revolving-door queue order
 # does not change.
@@ -1418,6 +1428,14 @@ BADGE_NA_PATH = (
 )
 _BADGE_LETTERS = ("P", "R")
 _PLAID_META_RE = re.compile(r'^\s+plaid-\d+:\s*"(.*)"\s*$')
+_ALERT_MARKERS = (
+    b"alert.ally.com",
+    b"@alert.",
+    b"privacy.com",
+    b"bank alert",
+    b"transaction notification",
+)
+_alert_cache: dict[tuple[str, str], bool] = {}
 
 
 def _badge_na_map() -> dict[str, list[str]]:
@@ -1476,18 +1494,62 @@ def stash_badge_na_rename(old_name: str, new_name: str) -> None:
             pass
 
 
+def _doc_is_alert(repo: Path, commit: str, path: str) -> bool:
+    """Alert-document heuristic for the R badge (see above)."""
+    if "alert" in Path(path).name.lower():
+        return True
+    key = (commit, path)
+    if key in _alert_cache:
+        return _alert_cache[key]
+    alert = False
+    for rev in (commit, f"{commit}^3", "HEAD"):
+        res = subprocess.run(
+            ["git", "-C", str(repo), "show", f"{rev}:{path}"],
+            capture_output=True,
+        )
+        if res.returncode == 0:
+            data = res.stdout.lower()
+            # Mailprint/screenshot PDFs compress their text
+            # streams; decompress so sender/subject markers
+            # like "Bank Alert" are visible to the search.
+            for chunk in res.stdout.split(b"stream"):
+                body = chunk.split(b"endstream")[0].strip(b"\r\n")
+                try:
+                    data += zlib.decompress(body).lower()
+                except zlib.error:
+                    pass
+            # PDF text arrives split into TJ fragments
+            # ("ema" "il@a" "ler" "t." ...), so compare
+            # alphanumeric-only forms of both sides.
+            flat = re.sub(rb"[^a-z0-9]", b"", data)
+            alert = any(
+                re.sub(rb"[^a-z0-9]", b"", m) in flat
+                for m in _ALERT_MARKERS
+            )
+            break
+    _alert_cache[key] = alert
+    return alert
+
+
 def stash_badges(
     repo: Path,
     entry: dict,
     files: list[dict],
     linked_docs: list[dict],
 ) -> list[dict]:
-    """The P and R readiness badges for one stash card."""
-    plaid = False
-    receipt = bool(linked_docs) or any(
-        not f["path"].endswith(".bean") and f["status"] != "D"
-        for f in files
-    )
+    """The P and R readiness badges for one stash card.
+
+    Each badge's state is green/yellow/red, or na when
+    Marvin marked it does-not-apply; base_state keeps the
+    traffic color underneath the na mark for the tap
+    toggle in the page.
+    """
+    plaid_level = 0  # 0 none, 1 pending only, 2 posted
+    doc_paths: list[str] = []
+    for f in files:
+        if not f["path"].endswith(".bean") and f["status"] != "D":
+            doc_paths.append(f["path"])
+    doc_paths += [d["path"] for d in linked_docs]
     in_stash = {f["path"] for f in files}
     in_stash |= {
         f["path"][2:]
@@ -1532,8 +1594,11 @@ def stash_badges(
             summary = _block_summary(block["text"])
             for line in block["text"].split("\n"):
                 m = _PLAID_META_RE.match(line)
-                if m and "[pending]" not in m.group(1):
-                    plaid = True
+                if m:
+                    level = (
+                        1 if "[pending]" in m.group(1) else 2
+                    )
+                    plaid_level = max(plaid_level, level)
                 d = _DOC_META_RE.match(line)
                 if d and d.group(3).strip():
                     path = _resolve_doc_value(
@@ -1543,26 +1608,37 @@ def stash_badges(
                         path in in_stash
                         or _committed_at_head(repo, path)
                     ):
-                        receipt = True
-    na = _badge_na_map().get(entry["name"], [])
-
-    def badge(letter: str, label: str, satisfied: bool) -> dict:
-        if letter in na:
-            state = "na"
-        elif satisfied:
-            state = "satisfied"
+                        doc_paths.append(path)
+    # R: green when any document is a real receipt, yellow
+    # when documents exist but every one is an alert.
+    receipt_level = 0
+    for path in dict.fromkeys(doc_paths):
+        # A t/ preview copy stands for the file under f/.
+        real = path[2:] if path.startswith("t/f/") else path
+        if _doc_is_alert(repo, commit, path) or (
+            real != path
+            and _doc_is_alert(repo, commit, real)
+        ):
+            receipt_level = max(receipt_level, 1)
         else:
-            state = "unsatisfied"
+            receipt_level = 2
+            break
+    na = _badge_na_map().get(entry["name"], [])
+    states = {0: "red", 1: "yellow", 2: "green"}
+
+    def badge(letter: str, label: str, level: int) -> dict:
+        base_state = states[level]
         return {
             "letter": letter,
             "label": label,
-            "state": state,
-            "satisfied": satisfied,
+            "state": "na" if letter in na else base_state,
+            "base_state": base_state,
+            "satisfied": level == 2,
         }
 
     return [
-        badge("P", "Plaid posted line", plaid),
-        badge("R", "Receipt/document", receipt),
+        badge("P", "Plaid", plaid_level),
+        badge("R", "Receipt/document", receipt_level),
     ]
 
 

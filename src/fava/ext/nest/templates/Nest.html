@@ -177,17 +177,22 @@
   a.bp-doc-op { display: inline-block; text-decoration: none; }
   .bp-type-on { background: #dceeff; border-color: #7db3e8; font-weight: bold; }
   .bp-stash { border: 1px solid #ccc; border-radius: 6px; margin: 8px 0; padding: 8px 10px; }
-  .bp-stash-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  .bp-stash-toggle { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: inherit; text-decoration: none; cursor: pointer; padding: 4px 0; }
+  /* Block, not flex (Marvin, 2026-12-17): badges must stay
+     inline immediately after the heading text, not wrap
+     onto their own line as a flex item. */
+  .bp-stash-head { display: block; }
+  .bp-stash-toggle { overflow-wrap: anywhere; word-break: break-all; color: inherit; text-decoration: none; cursor: pointer; padding: 4px 0; }
   /* Readiness badges after the stash name (Marvin,
-     2026-12-17): P = Plaid posted line, R = receipt.
-     Satisfied is in color with a white letter, unsatisfied
-     gray with a black letter, does-not-apply black with a
-     white letter. Tapping a badge flips does-not-apply. */
-  .bp-badges { display: inline-flex; gap: 4px; align-items: center; }
-  .bp-badge { width: 20px; height: 20px; border-radius: 50%; border: none; padding: 0; font-size: 11px; font-weight: bold; line-height: 20px; text-align: center; cursor: pointer; background: #bbb; color: #000; }
-  .bp-badge-p.bp-badge-satisfied { background: #7b2d8e; color: #fff; }
-  .bp-badge-r.bp-badge-satisfied { background: #c0392b; color: #fff; }
+     2026-12-17): P = Plaid, R = receipt/document, no A
+     badge. Traffic signal: green complete, yellow
+     partially completed, red not satisfied; does-not-apply
+     black with a white letter. Tapping a badge flips
+     does-not-apply. */
+  .bp-badges { display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; margin-left: 6px; white-space: nowrap; }
+  .bp-badge { width: 20px; height: 20px; border-radius: 50%; border: none; padding: 0; font-size: 11px; font-weight: bold; line-height: 20px; text-align: center; cursor: pointer; background: #c0392b; color: #fff; }
+  .bp-badge.bp-badge-green { background: #1e8449; color: #fff; }
+  .bp-badge.bp-badge-yellow { background: #f1c40f; color: #000; }
+  .bp-badge.bp-badge-red { background: #c0392b; color: #fff; }
   .bp-badge.bp-badge-na { background: #000; color: #fff; }
   .bp-stash .bp-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 0; white-space: normal; }
   .bp-stash .bp-actions a { margin-right: 0; }
@@ -561,7 +566,7 @@
 <div id="bp-stashes" hidden>
   {% for stash in data["stashes"] %}
   <div class="bp-stash" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">
-    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a><span class="bp-badges">{% for badge in stash["badges"] %}<button type="button" class="bp-badge bp-badge-{{ badge["letter"] | lower }} bp-badge-{{ badge["state"] }}" data-name="{{ stash["name"] }}" data-badge="{{ badge["letter"] }}" data-state="{{ badge["state"] }}" data-satisfied="{{ 1 if badge["satisfied"] else 0 }}" data-label="{{ badge["label"] }}" title="{{ badge["label"] }}: {{ badge["state"] }} (tap to toggle does-not-apply)">{{ badge["letter"] }}</button>{% endfor %}</span></div>
+    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a><span class="bp-badges">{% for badge in stash["badges"] %}<button type="button" class="bp-badge bp-badge-{{ badge["letter"] | lower }} bp-badge-{{ badge["state"] }}" data-name="{{ stash["name"] }}" data-badge="{{ badge["letter"] }}" data-state="{{ badge["state"] }}" data-base-state="{{ badge["base_state"] }}" data-label="{{ badge["label"] }}" title="{{ badge["label"] }}: {{ badge["state"] }} (tap to toggle does-not-apply)">{{ badge["letter"] }}</button>{% endfor %}</span></div>
     <div class="bp-stash-body" hidden>
     <span class="bp-actions"><a href="#" class="bp-doc-op bp-stash-pop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply</a><a href="#" class="bp-doc-op bp-stash-apply-commit" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply &amp; Commit</a><a href="#" class="bp-doc-op bp-stash-rename" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-drop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">drop</a><a href="#" class="bp-doc-op bp-plaid-toggle">Plaid transactions</a><span class="bp-stash-links">{% for link in stash["links"]["prominent"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link-prominent">{{ link["label"] }}</a>{% endfor %}<details class="bp-links-menu"><summary>Links</summary><span class="bp-links-panel">{% for link in stash["links"]["menu"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link">{{ link["label"] }}</a>{% endfor %}<a href="#" class="bp-doc-op bp-links-edit">Edit links</a></span></details></span>{% if stash["name"] == "ReceiptDrop" %}<a href="#" class="bp-doc-op bp-stash-submit-all" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Submit to Muse</a>{% endif %}</span>
     <div class="bp-stash-log" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}"><div class="bp-commit-files bp-stash-log-latest"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ stash["log"]["latest"] }}</a></div><div class="bp-stash-log-thread" hidden><div class="bp-stash-log-entries">{% for entry in stash["log"]["entries"] %}<div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ entry }}</a></div>{% endfor %}</div><div class="bp-stash-log-controls"></div></div></div>

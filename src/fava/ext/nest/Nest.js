@@ -1147,7 +1147,7 @@ export default {
     };
     // Readiness badges (Marvin, 2026-12-17): tapping a
     // badge flips its does-not-apply mark (black/white);
-    // tapping again restores satisfied/unsatisfied. The
+    // tapping again restores its traffic color. The
     // mark persists server-side by stash name and does not
     // touch the stash or its log, so queue order is stable.
     for (const btn of document.querySelectorAll(".bp-badge")) {
@@ -1169,14 +1169,13 @@ export default {
             }
             const state = res.na
               ? "na"
-              : btn.dataset.satisfied === "1"
-                ? "satisfied"
-                : "unsatisfied";
+              : (btn.dataset.baseState ?? "red");
             btn.dataset.state = state;
             btn.classList.remove(
               "bp-badge-na",
-              "bp-badge-satisfied",
-              "bp-badge-unsatisfied",
+              "bp-badge-green",
+              "bp-badge-yellow",
+              "bp-badge-red",
             );
             btn.classList.add(`bp-badge-${state}`);
             btn.title =
