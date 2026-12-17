@@ -38,13 +38,57 @@ export default {
       say("The Markdown editor failed to load.", true);
       return;
     }
+    // EasyMDE has no line-wrap toggle of its own; lineWrapping is
+    // a CodeMirror option, flipped here from a custom toolbar
+    // button. The toolbar list spells out EasyMDE's defaults
+    // (specifying any toolbar replaces them) plus the wrap button.
+    // Its on-state uses a private class, not EasyMDE's "active":
+    // EasyMDE strips "active" from buttons it does not track on
+    // every cursor move.
+    const wrapButton = {
+      name: "line-wrap",
+      action: (ed) => {
+        const wrap = !ed.codemirror.getOption("lineWrapping");
+        ed.codemirror.setOption("lineWrapping", wrap);
+        ed.toolbarElements["line-wrap"].classList.toggle("md-wrap-on", wrap);
+        ed.codemirror.focus();
+      },
+      className: "fa fa-align-left",
+      title: "Toggle Line Wrap",
+    };
     const editor = new EasyMDECtor({
       element: textEl,
       autoDownloadFontAwesome: false,
       spellChecker: false,
       status: ["lines", "words"],
       minHeight: "480px",
+      toolbar: [
+        "bold",
+        "italic",
+        "heading",
+        "|",
+        "quote",
+        "unordered-list",
+        "ordered-list",
+        "check-list",
+        "|",
+        "link",
+        "image",
+        "|",
+        "preview",
+        "side-by-side",
+        "fullscreen",
+        "|",
+        wrapButton,
+        "|",
+        "guide",
+      ],
     });
+    // Wrapping starts on (CodeMirror's default); show it.
+    editor.toolbarElements["line-wrap"].classList.toggle(
+      "md-wrap-on",
+      editor.codemirror.getOption("lineWrapping"),
+    );
 
     let currentName = "";
     let currentSha = "";

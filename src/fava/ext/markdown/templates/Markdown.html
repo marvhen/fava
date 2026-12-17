@@ -36,9 +36,11 @@
      the page show through, leaving white glyphs invisible in
      light mode. Pin the toolbar glyphs to the color scheme. */
   .editor-toolbar button { color: #333; }
+  /* Line-wrap toggle on-state, mirroring EasyMDE's .active. */
+  .editor-toolbar button.md-wrap-on { background: #fcfcfc; border-color: #95a5a6; }
   @media (prefers-color-scheme: dark) {
     .editor-toolbar button { color: #eee; }
-    .editor-toolbar button.active, .editor-toolbar button:hover { color: #333; }
+    .editor-toolbar button.active, .editor-toolbar button:hover, .editor-toolbar button.md-wrap-on { color: #333; }
   }
   @media (max-width: 700px) {
     .md-title { margin: 0 0 2px; }
