@@ -1493,16 +1493,26 @@ export default {
     const linkedStash = new URLSearchParams(
       window.location.search,
     ).get("stash");
-    if (linkedStash) {
+    // Show one stash alone, expanded. Used for the deep
+    // link on load and for the stash dropdown, which
+    // switches in place instead of navigating: a full
+    // navigation reloads the whole page, and on Marvin's
+    // phone the picked stash then only flashed on screen
+    // before disappearing (2026-12-18) -- the reload
+    // re-renders every section collapsed and the solo
+    // card is at the mercy of scroll restoration and
+    // Fava's auto-reload re-render. In place, nothing
+    // reloads; the URL still syncs to the deep link, so
+    // a manual reload lands on the same stash.
+    const applySoloStash = (name) => {
       const card = [
         ...document.querySelectorAll(".bp-stash"),
       ].find(
         (el) =>
-          el instanceof HTMLElement &&
-          el.dataset.name === linkedStash,
+          el instanceof HTMLElement && el.dataset.name === name,
       );
       if (card) {
-        soloStashName = linkedStash;
+        soloStashName = name;
         // Own page: hide every other section and stash
         // card. The editor section is left alone -- it
         // relocates under the button row that opens it,
@@ -1516,8 +1526,8 @@ export default {
         for (const other of document.querySelectorAll(
           ".bp-stash",
         )) {
-          if (other !== card && other instanceof HTMLElement) {
-            other.hidden = true;
+          if (other instanceof HTMLElement) {
+            other.hidden = other !== card;
           }
         }
         const stashesBox =
@@ -1531,8 +1541,7 @@ export default {
         }
         // Instead of the branch dropdown (hidden above), a
         // stash dropdown switches stash to stash (Marvin,
-        // 2026-12-18): choosing one navigates to its deep
-        // link, other params (?wt=) preserved.
+        // 2026-12-18), in place -- see applySoloStash.
         const stashSwitch =
           document.getElementById("bp-stash-switch");
         const stashSelect =
@@ -1541,19 +1550,39 @@ export default {
           stashSwitch.hidden = false;
         }
         if (stashSelect instanceof HTMLSelectElement) {
-          stashSelect.value = linkedStash;
-          stashSelect.addEventListener("change", () => {
-            if (stashSelect.value) {
-              window.location.href = stashDeepLink(
-                stashSelect.value,
-              ).href;
-            }
-          });
+          stashSelect.value = name;
+          if (!stashSelect.dataset.bpWired) {
+            stashSelect.dataset.bpWired = "1";
+            stashSelect.addEventListener("change", () => {
+              const picked = stashSelect.value;
+              if (!picked) return;
+              setStashParam(picked);
+              if (applySoloStash(picked)) {
+                // The card swapped under the dropdown;
+                // bring the dropdown (and the card right
+                // below it) back to the top of the view
+                // instead of leaving the scroll wherever
+                // the previous card had it.
+                stashSwitch?.scrollIntoView({ block: "start" });
+              }
+            });
+          }
         }
         setStashOpen(card, true);
-      } else {
-        say(`Stash “${linkedStash}” not found.`, true);
+        return true;
       }
+      say(`Stash “${name}” not found.`, true);
+      return false;
+    };
+    if (linkedStash) {
+      applySoloStash(linkedStash);
+      // A bfcache restore can bring back the page as it
+      // was before the solo layout ran; re-assert it.
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted && soloStashName) {
+          applySoloStash(soloStashName);
+        }
+      });
     } else {
       try {
         const openHash = sessionStorage.getItem(stashOpenKey);
