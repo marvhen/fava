@@ -1054,16 +1054,18 @@ export default {
     // undone, and the dialogs only slow him down); Drop and
     // Submit-all still ask.
     // Deep link to a stash (Marvin, 2026-12-18):
-    // ?stash=<name> (URL-encoded) opens that stash on load
-    // and scrolls to it, alongside any other params (?wt=
-    // and friends ride along untouched). Expanding a stash
-    // writes its name into the URL with replaceState, so
-    // the address bar always holds a link to the open
-    // stash without piling up history entries; collapsing
-    // it takes the param back out. Each stash also gets a
-    // copy-link action, and its name link's href is the
-    // deep link itself, so long-press / right-click copy
-    // works too.
+    // ?stash=<name> (URL-encoded) opens that stash in its
+    // own page -- only that card shown, expanded, with a
+    // back link to the full list -- alongside any other
+    // params (?wt= and friends ride along untouched).
+    // Expanding a stash in the list writes its name into
+    // the URL with replaceState, so the address bar always
+    // holds a link to the open stash without piling up
+    // history entries; collapsing it takes the param back
+    // out. Each stash also gets a copy-link action, and
+    // its name link's href is the deep link itself, so
+    // long-press / right-click copy works too.
+    let soloStashName = null;
     const stashDeepLink = (name) => {
       const url = new URL(window.location.href);
       if (name) {
@@ -1430,6 +1432,15 @@ export default {
       }
       link.addEventListener("click", (event) => {
         event.preventDefault();
+        // In its own page the stash stays expanded: there
+        // is no list around it to collapse back into, and
+        // the back link is the way out.
+        if (
+          soloStashName &&
+          card?.dataset.name === soloStashName
+        ) {
+          return;
+        }
         const body = card?.querySelector(".bp-stash-body");
         if (card && body instanceof HTMLElement) {
           setStashOpen(card, body.hidden, true);
@@ -1457,8 +1468,9 @@ export default {
       });
     }
     // A ?stash=<name> deep link wins over the sessionStorage
-    // restore: it names the stash to open, expand, and
-    // scroll to. Without one, the restore behaves as before.
+    // restore: it names the stash to show alone in its own
+    // page, expanded. Without one, the restore behaves as
+    // before.
     const linkedStash = new URLSearchParams(
       window.location.search,
     ).get("stash");
@@ -1471,15 +1483,34 @@ export default {
           el.dataset.name === linkedStash,
       );
       if (card) {
+        soloStashName = linkedStash;
+        // Own page: hide every other section and stash
+        // card. The editor section is left alone -- it
+        // relocates under the button row that opens it,
+        // inside this card.
+        for (const el of document.querySelectorAll(
+          ".bp-branch-row, #bp-commits-head, #bp-commits," +
+            " #bp-staged, #bp-changes, #bp-stashes-head",
+        )) {
+          if (el instanceof HTMLElement) el.hidden = true;
+        }
+        for (const other of document.querySelectorAll(
+          ".bp-stash",
+        )) {
+          if (other !== card && other instanceof HTMLElement) {
+            other.hidden = true;
+          }
+        }
         const stashesBox =
           document.getElementById("bp-stashes");
         if (stashesBox) stashesBox.hidden = false;
+        const back = document.getElementById("bp-stash-back");
+        const backLink = back?.querySelector("a");
+        if (back instanceof HTMLElement) back.hidden = false;
+        if (backLink instanceof HTMLAnchorElement) {
+          backLink.href = stashDeepLink(null).href;
+        }
         setStashOpen(card, true);
-        // After layout, so the scroll lands on the expanded
-        // card rather than where it sat collapsed.
-        window.requestAnimationFrame(() => {
-          card.scrollIntoView?.({ block: "start" });
-        });
       } else {
         say(`Stash “${linkedStash}” not found.`, true);
       }
