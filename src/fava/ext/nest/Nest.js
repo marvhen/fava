@@ -540,7 +540,26 @@ export default {
               after.classList.contains("bp-stash-file-actions")
                 ? after
                 : null;
-            const pre = fileActs ? fileActs.nextElementSibling : after;
+            // The rename/move forms sit between the buttons
+            // and the preview (Marvin, 2026-12-18), so scan
+            // forward for the preview instead of assuming it
+            // is the next sibling -- assuming so rendered the
+            // document into the rename form, above the move
+            // form.
+            let pre = after;
+            while (
+              pre instanceof HTMLElement &&
+              !pre.classList.contains("bp-commit-diff") &&
+              !pre.classList.contains("bp-commit-files")
+            ) {
+              pre = pre.nextElementSibling;
+            }
+            if (
+              pre instanceof HTMLElement &&
+              !pre.classList.contains("bp-commit-diff")
+            ) {
+              pre = null;
+            }
             if (!(pre instanceof HTMLElement)) return;
             if (!pre.hidden) {
               pre.hidden = true;
