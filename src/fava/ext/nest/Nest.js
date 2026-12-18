@@ -1516,12 +1516,33 @@ export default {
         // Own page: hide every other section and stash
         // card. The editor section is left alone -- it
         // relocates under the button row that opens it,
-        // inside this card.
+        // inside this card. Never hide an ancestor of the
+        // chosen card, and unhide its ancestors: the
+        // stashes once nested inside #bp-changes (template
+        // closed it after them), so hiding that section
+        // hid the card too -- dropdown and heading showed,
+        // body blank (Marvin, 2026-12-18). The section
+        // heads/lists are hidden by name so unhiding an
+        // ancestor container cannot resurrect them.
+        for (
+          let a = card.parentElement;
+          a && a !== document.body;
+          a = a.parentElement
+        ) {
+          if (a instanceof HTMLElement) a.hidden = false;
+        }
         for (const el of document.querySelectorAll(
           ".bp-branch-row, #bp-commits-head, #bp-commits," +
-            " #bp-staged, #bp-changes, #bp-stashes-head",
+            " #bp-staged, #bp-staged-head, #bp-staged-list," +
+            " #bp-changes, #bp-changes-head," +
+            " #bp-changes-list, #bp-stashes-head",
         )) {
-          if (el instanceof HTMLElement) el.hidden = true;
+          if (
+            el instanceof HTMLElement &&
+            !el.contains(card)
+          ) {
+            el.hidden = true;
+          }
         }
         for (const other of document.querySelectorAll(
           ".bp-stash",

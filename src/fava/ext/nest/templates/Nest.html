@@ -590,6 +590,12 @@
   {% endfor %}
 </div>
 </div>
+</div>
+{# Close #bp-changes here, before the stashes: it used to
+   close after them, nesting #bp-stashes inside #bp-changes,
+   so the solo stash page hiding #bp-changes hid the chosen
+   stash card with it -- heading/dropdown showed, body area
+   blank (Marvin, 2026-12-18). #}
 
 {% if data["stashes"] %}
 <h3 id="bp-stashes-head">Stashes ({{ data["stashes"] | length }})</h3>
@@ -650,4 +656,3 @@
   {% endfor %}
 </div>
 {% endif %}
-</div>
