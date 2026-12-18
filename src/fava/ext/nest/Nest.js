@@ -1529,6 +1529,27 @@ export default {
         if (backLink instanceof HTMLAnchorElement) {
           backLink.href = stashDeepLink(null).href;
         }
+        // Instead of the branch dropdown (hidden above), a
+        // stash dropdown switches stash to stash (Marvin,
+        // 2026-12-18): choosing one navigates to its deep
+        // link, other params (?wt=) preserved.
+        const stashSwitch =
+          document.getElementById("bp-stash-switch");
+        const stashSelect =
+          document.getElementById("bp-stash-select");
+        if (stashSwitch instanceof HTMLElement) {
+          stashSwitch.hidden = false;
+        }
+        if (stashSelect instanceof HTMLSelectElement) {
+          stashSelect.value = linkedStash;
+          stashSelect.addEventListener("change", () => {
+            if (stashSelect.value) {
+              window.location.href = stashDeepLink(
+                stashSelect.value,
+              ).href;
+            }
+          });
+        }
         setStashOpen(card, true);
       } else {
         say(`Stash “${linkedStash}” not found.`, true);

@@ -14,6 +14,15 @@
      the remaining width and may shrink below its content
      (min-width: 0), buttons wrap under it when tight. */
   .bp-branch-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; box-sizing: border-box; }
+  /* Solo stash page hides the branch row; the flex display
+     above would beat the hidden attribute without this
+     (Marvin saw the branch dropdown on the solo page,
+     2026-12-18). In its place: a stash dropdown to switch
+     stash to stash. 16px: iOS focus-zoom. */
+  .bp-branch-row[hidden], #bp-stash-switch[hidden] { display: none; }
+  #bp-stash-switch { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; box-sizing: border-box; }
+  #bp-stash-switch > label { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  #bp-stash-select { flex: 1 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; font-size: 16px; }
   #bp-branch-select { flex: 1 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; }
   @media (max-width: 768px) {
     #bp-branch-select { flex-basis: 100%; }
@@ -372,6 +381,12 @@
 <div id="bp-status"></div>
 
 <p id="bp-stash-back" hidden><a href="#">← All stashes</a></p>
+
+<p id="bp-stash-switch" hidden>
+  <label>Stash <select id="bp-stash-select">
+    {% for s in data["stashes"] %}<option value="{{ s["name"] }}">{{ s["name"] }}</option>{% endfor %}
+  </select></label>
+</p>
 
 
 <p class="bp-branch-row">
