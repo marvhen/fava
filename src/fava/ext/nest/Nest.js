@@ -245,7 +245,13 @@ export default {
         // entry gets an edit button (the Part-by-Part Editor,
         // saving back into the stash) and an undo button that
         // reverses just that entry inside the stash.
-        const renderStashBeanDiff = (pre, diff, stashHash, path) => {
+        const renderStashBeanDiff = (
+          pre,
+          diff,
+          stashHash,
+          path,
+          entries,
+        ) => {
           pre.replaceChildren();
           const stashPost = (endpoint, body, busyText) => {
             say(busyText);
@@ -413,6 +419,45 @@ export default {
             row.append(gutter, code);
             pre.appendChild(row);
           };
+          // Every touched entry in full, above the diff
+          // (Marvin, 2026-12-18): the diff alone shows only
+          // changed lines, so an edited entry looked like a
+          // single posting. Added lines green, removed red,
+          // the rest of the entry plain -- the whole entry
+          // reads top to bottom, then the diff below it.
+          if (entries?.length) {
+            addRow(
+              null,
+              "bp-hdr bp-full-entry-head",
+              entries.length === 1 ? "Full entry" : "Full entries",
+            );
+            for (const entry of entries) {
+              addRow(
+                null,
+                "bp-hdr bp-full-entry-label",
+                `${entry.change} ${entry.kind}` +
+                  (entry.summary ? ` — ${entry.summary}` : ""),
+              );
+              for (const line of entry.lines ?? []) {
+                const sign =
+                  line.status === "add"
+                    ? "+ "
+                    : line.status === "del"
+                      ? "- "
+                      : "  ";
+                addRow(
+                  line.number ?? null,
+                  line.status === "add"
+                    ? "bp-add"
+                    : line.status === "del"
+                      ? "bp-del"
+                      : "",
+                  sign + line.text,
+                );
+              }
+            }
+            addRow(null, "bp-hdr bp-full-entry-head", "Diff");
+          }
           let newLine = 0;
           (diff || "(no diff)").split("\n").forEach((line, idx, all) => {
             if (line === "" && idx === all.length - 1) return;
@@ -632,6 +677,7 @@ export default {
                       res.diff,
                       link.dataset.hash ?? "",
                       link.dataset.path ?? "",
+                      res.entries ?? [],
                     );
                   } else {
                     renderCommitDiff(pre, res.diff);

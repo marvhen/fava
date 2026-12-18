@@ -1163,10 +1163,65 @@ def _stash_file_match(repo: Path, commit: str, path: str) -> dict:
     return match
 
 
+def _full_entry_lines(entry: dict) -> list[dict]:
+    """One touched bean entry's every line, for the stash
+    preview (Marvin, 2026-12-18): the unified diff only shows
+    changed lines with a little context, so an edited entry
+    looked like it had a single posting. The full entry is
+    the stash version (the base version for a removed entry),
+    with each line marked added, removed, or unchanged; a
+    modified entry's removed lines sit where they were, so
+    the whole entry reads top to bottom. Numbers are the
+    stash version's line numbers (the base's for a removal)."""
+    import difflib
+
+    head = entry["head"]
+    work = entry["work"]
+    if entry["change"] == "added":
+        return [
+            {"text": line, "status": "add",
+             "number": work["start"] + i + 1}
+            for i, line in enumerate(work["text"].split("\n"))
+        ]
+    if entry["change"] == "removed":
+        return [
+            {"text": line, "status": "del",
+             "number": head["start"] + i + 1}
+            for i, line in enumerate(head["text"].split("\n"))
+        ]
+    head_lines = head["text"].split("\n")
+    work_lines = work["text"].split("\n")
+    lines: list[dict] = []
+    matcher = difflib.SequenceMatcher(
+        None, head_lines, work_lines, autojunk=False
+    )
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag in ("delete", "replace"):
+            lines += [
+                {"text": head_lines[i], "status": "del",
+                 "number": None}
+                for i in range(i1, i2)
+            ]
+        if tag in ("insert", "replace"):
+            lines += [
+                {"text": work_lines[j], "status": "add",
+                 "number": work["start"] + j + 1}
+                for j in range(j1, j2)
+            ]
+        if tag == "equal":
+            lines += [
+                {"text": work_lines[j], "status": "context",
+                 "number": work["start"] + j + 1}
+                for j in range(j1, j2)
+            ]
+    return lines
+
+
 def stash_file_diff(repo: Path, commit: str, path: str) -> dict:
     """One stashed file's diff, mirroring commit_file_diff: a
     document kind renders from the stash's bytes instead of a
-    text diff."""
+    text diff. A bean file also carries every touched entry
+    in full (see _full_entry_lines), shown above the diff."""
     match = _stash_file_match(repo, commit, path)
     kind = file_kind(path)
     if kind != "text":
@@ -1178,19 +1233,28 @@ def stash_file_diff(repo: Path, commit: str, path: str) -> dict:
         text = data.decode(errors="replace") if data else "(empty)"
         return {"hash": commit, "path": path, "kind": kind, "diff": text}
     diff = _git(repo, "diff", f"{commit}^1", commit, "--", path).stdout
+    entries: list[dict] = []
     if path.endswith(".bean") and diff:
         # Bean files carry the entry markers, so the preview
         # offers the same per-entry edit and undo as the change
         # cards (the page wires them to the stash endpoints).
-        diff = _annotate_diff(
-            repo, path, diff, False,
-            texts=_stash_texts(repo, commit, path),
-        )
+        texts = _stash_texts(repo, commit, path)
+        diff = _annotate_diff(repo, path, diff, False, texts=texts)
+        entries = [
+            {
+                "change": entry["change"],
+                "kind": entry["kind"],
+                "summary": entry["summary"],
+                "lines": _full_entry_lines(entry),
+            }
+            for entry in _block_diff(repo, path, texts[0], texts[1])
+        ]
     return {
         "hash": commit,
         "path": path,
         "kind": kind,
         "diff": diff or "(no diff)",
+        "entries": entries,
     }
 
 
