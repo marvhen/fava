@@ -1053,6 +1053,37 @@ export default {
     // straight away (Marvin, 2026-12-10 -- the changes can be
     // undone, and the dialogs only slow him down); Drop and
     // Submit-all still ask.
+    // Deep link to a stash (Marvin, 2026-12-18):
+    // ?stash=<name> (URL-encoded) opens that stash on load
+    // and scrolls to it, alongside any other params (?wt=
+    // and friends ride along untouched). Expanding a stash
+    // writes its name into the URL with replaceState, so
+    // the address bar always holds a link to the open
+    // stash without piling up history entries; collapsing
+    // it takes the param back out. Each stash also gets a
+    // copy-link action, and its name link's href is the
+    // deep link itself, so long-press / right-click copy
+    // works too.
+    const stashDeepLink = (name) => {
+      const url = new URL(window.location.href);
+      if (name) {
+        url.searchParams.set("stash", name);
+      } else {
+        url.searchParams.delete("stash");
+      }
+      return url;
+    };
+    const setStashParam = (name) => {
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          stashDeepLink(name).href,
+        );
+      } catch {
+        // History unavailable; the page still works.
+      }
+    };
     const stashEntryOp = (cls, endpoint, confirmText, busyText) => {
       for (const link of document.querySelectorAll(cls)) {
         link.addEventListener("click", (event) => {
@@ -1065,6 +1096,17 @@ export default {
             .post(endpoint, { hash: link.dataset.hash ?? "" })
             .then((res) => {
               if (res.ok) {
+                // The stash is gone after apply/drop: a deep
+                // link naming it would only report not-found
+                // after the reload.
+                if (
+                  endpoint !== "stash-submit-all" &&
+                  new URLSearchParams(
+                    window.location.search,
+                  ).get("stash") === name
+                ) {
+                  setStashParam(null);
+                }
                 window.location.reload();
               } else {
                 say(res.error ?? "Operation failed.", true);
@@ -1105,12 +1147,13 @@ export default {
         `Submit every file in the “${name}” stash that is not already submitted to Muse? Muse deciphers each one and files it inside the stash.`,
       "Submitting the stash's files…",
     );
-    const stashCardOp = (endpoint, body, busyText) => {
+    const stashCardOp = (endpoint, body, busyText, onOk) => {
       say(busyText);
       ctx.api
         .post(endpoint, body)
         .then((res) => {
           if (res.ok) {
+            if (onOk) onOk();
             window.location.reload();
           } else {
             say(res.error ?? "Operation failed.", true);
@@ -1125,7 +1168,7 @@ export default {
     // kept in sessionStorage so a reload (every stash op
     // reloads the page) leaves it open.
     const stashOpenKey = "bp-stash-open";
-    const setStashOpen = (card, open) => {
+    const setStashOpen = (card, open, syncUrl = false) => {
       const body = card.querySelector(".bp-stash-body");
       const chevron = card.querySelector(".bp-stash-chevron");
       if (body instanceof HTMLElement) body.hidden = !open;
@@ -1144,6 +1187,18 @@ export default {
         }
       } catch {
         // Storage unavailable; the toggle still works.
+      }
+      if (syncUrl) {
+        if (open) {
+          setStashParam(card.dataset.name ?? "");
+        } else if (
+          new URLSearchParams(window.location.search).get(
+            "stash",
+          ) ===
+          (card.dataset.name ?? "")
+        ) {
+          setStashParam(null);
+        }
       }
     };
     // Readiness badges (Marvin, 2026-12-17/18): tapping a
@@ -1365,32 +1420,90 @@ export default {
       }
     });
     for (const link of document.querySelectorAll(".bp-stash-toggle")) {
+      const card = link.closest(".bp-stash");
+      if (card && link instanceof HTMLAnchorElement) {
+        // The name link IS the deep link (long-press copy);
+        // a plain tap still just toggles in place.
+        link.href = stashDeepLink(
+          card.dataset.name ?? "",
+        ).href;
+      }
       link.addEventListener("click", (event) => {
         event.preventDefault();
-        const card = link.closest(".bp-stash");
         const body = card?.querySelector(".bp-stash-body");
         if (card && body instanceof HTMLElement) {
-          setStashOpen(card, body.hidden);
+          setStashOpen(card, body.hidden, true);
         }
       });
     }
-    try {
-      const openHash = sessionStorage.getItem(stashOpenKey);
-      if (openHash) {
-        const card = document.querySelector(
-          `.bp-stash[data-hash="${openHash}"]`,
-        );
-        if (card) {
-          setStashOpen(card, true);
-          // Sections start collapsed now (Marvin, 2026-11-30);
-          // a stash restored open unhides its list too, so the
-          // card a reload means to show is actually visible.
-          const stashesBox = document.getElementById("bp-stashes");
-          if (stashesBox) stashesBox.hidden = false;
+    for (const link of document.querySelectorAll(
+      ".bp-stash-copy-link",
+    )) {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        const card = link.closest(".bp-stash");
+        const name = card?.dataset.name ?? "";
+        const url = stashDeepLink(name).href;
+        const done = () =>
+          say(`Link to “${name}” copied.`);
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard
+            .writeText(url)
+            .then(done)
+            .catch(() => window.prompt("Copy this link:", url));
+        } else {
+          window.prompt("Copy this link:", url);
         }
+      });
+    }
+    // A ?stash=<name> deep link wins over the sessionStorage
+    // restore: it names the stash to open, expand, and
+    // scroll to. Without one, the restore behaves as before.
+    const linkedStash = new URLSearchParams(
+      window.location.search,
+    ).get("stash");
+    if (linkedStash) {
+      const card = [
+        ...document.querySelectorAll(".bp-stash"),
+      ].find(
+        (el) =>
+          el instanceof HTMLElement &&
+          el.dataset.name === linkedStash,
+      );
+      if (card) {
+        const stashesBox =
+          document.getElementById("bp-stashes");
+        if (stashesBox) stashesBox.hidden = false;
+        setStashOpen(card, true);
+        // After layout, so the scroll lands on the expanded
+        // card rather than where it sat collapsed.
+        window.requestAnimationFrame(() => {
+          card.scrollIntoView?.({ block: "start" });
+        });
+      } else {
+        say(`Stash “${linkedStash}” not found.`, true);
       }
-    } catch {
-      // Storage unavailable; all stashes start collapsed.
+    } else {
+      try {
+        const openHash = sessionStorage.getItem(stashOpenKey);
+        if (openHash) {
+          const card = document.querySelector(
+            `.bp-stash[data-hash="${openHash}"]`,
+          );
+          if (card) {
+            setStashOpen(card, true);
+            // Sections start collapsed now (Marvin,
+            // 2026-11-30); a stash restored open unhides
+            // its list too, so the card a reload means to
+            // show is actually visible.
+            const stashesBox =
+              document.getElementById("bp-stashes");
+            if (stashesBox) stashesBox.hidden = false;
+          }
+        }
+      } catch {
+        // Storage unavailable; all stashes start collapsed.
+      }
     }
     // Rename a stash: the form under its heading carries the
     // new name (Marvin, 2026-11-30). Opening the form expands
@@ -1401,7 +1514,8 @@ export default {
         const card = link.closest(".bp-stash");
         const form = card?.querySelector(".bp-stash-rename-form");
         if (form instanceof HTMLElement) {
-          if (form.hidden && card) setStashOpen(card, true);
+          if (form.hidden && card)
+            setStashOpen(card, true, true);
           form.hidden = !form.hidden;
           // The name box is NOT focused on open (Marvin,
           // 2026-12-01): focusing pops the phone keyboard,
@@ -1422,10 +1536,23 @@ export default {
           say("A stash name is required.", true);
           return;
         }
+        const oldName =
+          form.closest(".bp-stash")?.dataset.name ?? "";
         stashCardOp(
           "stash-rename",
           { hash: form.dataset.hash ?? "", name },
           "Renaming the stash…",
+          () => {
+            // A deep link naming the old name follows the
+            // rename across the reload.
+            if (
+              new URLSearchParams(
+                window.location.search,
+              ).get("stash") === oldName
+            ) {
+              setStashParam(name);
+            }
+          },
         );
       };
       // The reason buttons set the name's leading reason
