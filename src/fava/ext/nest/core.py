@@ -1399,39 +1399,53 @@ def stash_linked_docs(
                 )
     return linked
 
-# Stash readiness badges (Marvin, 2026-12-17, revised same
-# day): after each stash's name, small circular badges say
-# whether the stash looks ready to commit, traffic-signal
-# style. P = Plaid, R = receipt/document; no A badge.
-# Green = complete, yellow = partially completed (slow
-# down), red = not satisfied (stop):
-#   P green: a plaid-n line without [pending] in a bean
-#     block the stash touches; yellow: only [pending]
+# Stash readiness badges (Marvin, 2026-12-17, revised
+# 2026-12-18): after each stash's name, small oval badges
+# say whether the stash looks ready to commit, traffic-
+# signal style, in lifecycle order: bill, payment, plaid
+# (full words, Marvin 2026-12-18). Green = complete,
+# yellow = partially completed (slow down), red = not
+# satisfied (stop):
+#   bill green: a bill/invoice/statement/assessment
+#     document (filename marker, or a due phrase such as
+#     "amount due" in the document text); yellow: only an
+#     alert document; red: no bill document.
+#   payment green: a real receipt/document (the former R
+#     badge); yellow: only an alert document; red: no
+#     document.
+#   plaid green: a plaid-n line without [pending] in a
+#     bean block the stash touches; yellow: only [pending]
 #     plaid lines; red: no plaid line.
-#   R green: a real receipt/document; yellow: only an
-#     alert document; red: no document.
 # Alert vs receipt is a heuristic (no marker exists in the
 # books): a document counts as an alert when its filename
 # contains "alert" or its bytes carry a known alert-sender
 # marker (Ally/Privacy alert mail). Anything else with a
 # document counts as a receipt, so an alert from an
 # unlisted sender with no "alert" in its filename will
-# show green -- flag for Marvin if that bites.
+# show green -- flag for Marvin if that bites. Bill
+# detection is likewise heuristic: a bill whose filename
+# carries none of the markers and whose text has no due
+# phrase (e.g. a scanned bill) shows red until Marvin
+# taps it.
 # Tapping a badge cycles a manual override through every
 # state (Marvin, 2026-12-17): auto (the computed traffic
 # color) -> red -> yellow -> green -> na (does-not-apply,
-# gray with a white letter) -> back to auto. The override
+# gray with white text) -> back to auto. The override
 # persists per stash NAME (names survive rebuilds) in
 # ~/.branch-review/stash-badge-na.json (the original
 # does-not-apply file; its old {name: ["P"]} list form is
-# read as an na override) and touches neither the stash
-# nor its log, so the revolving-door queue order does not
-# change. Manual vs auto is told apart only by the badge
-# title in the page; no ring/border (Marvin, 2026-12-17).
+# read as an na override, and the old P/R keys migrate to
+# plaid/payment) and touches neither the stash nor its
+# log, so the revolving-door queue order does not change.
+# Manual vs auto is told apart only by the badge title in
+# the page; no ring/border (Marvin, 2026-12-17).
 BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
-_BADGE_LETTERS = ("P", "R")
+_BADGE_KEYS = ("bill", "payment", "plaid")
+# Pre-2026-12-18 badge keys, migrated on read (and accepted
+# from a stale page): P was plaid, R was receipt/payment.
+_BADGE_LEGACY_KEYS = {"P": "plaid", "R": "payment"}
 _BADGE_CYCLE = ("red", "yellow", "green", "na")
 _PLAID_META_RE = re.compile(r'^\s+plaid-\d+:\s*"(.*)"\s*$')
 _ALERT_MARKERS = (
@@ -1441,7 +1455,7 @@ _ALERT_MARKERS = (
     b"bank alert",
     b"transaction notification",
 )
-_alert_cache: dict[tuple[str, str], bool] = {}
+_doc_text_cache: dict[tuple[str, str], str] = {}
 
 
 def _badge_override_map() -> dict[str, dict[str, str]]:
@@ -1460,18 +1474,22 @@ def _badge_override_map() -> dict[str, dict[str, str]]:
         kept: dict[str, str] = {}
         if isinstance(value, list):
             # Original form: letters marked does-not-apply.
-            kept = {
-                letter: "na"
-                for letter in value
-                if letter in _BADGE_LETTERS
-            }
+            items = [(letter, "na") for letter in value]
         elif isinstance(value, dict):
-            kept = {
-                letter: state
-                for letter, state in value.items()
-                if letter in _BADGE_LETTERS
-                and state in _BADGE_CYCLE
-            }
+            items = list(value.items())
+        else:
+            items = []
+        # Legacy P/R keys first, so a current key for the
+        # same badge wins when both are present.
+        for key, state in sorted(
+            items,
+            key=lambda kv: kv[0] in _BADGE_KEYS,
+        ):
+            if not isinstance(key, str):
+                continue
+            badge = _BADGE_LEGACY_KEYS.get(key, key)
+            if badge in _BADGE_KEYS and state in _BADGE_CYCLE:
+                kept[badge] = state
         if kept:
             out[name] = kept
     return out
@@ -1491,7 +1509,8 @@ def stash_badge_cycle(name: str, badge: str) -> dict:
     state in the tap cycle: auto -> red -> yellow ->
     green -> na -> auto. Returns the new override (None
     when back to auto)."""
-    if badge not in _BADGE_LETTERS:
+    badge = _BADGE_LEGACY_KEYS.get(badge, badge)
+    if badge not in _BADGE_KEYS:
         raise BranchError(f"unknown badge: {badge}")
     data = _badge_override_map()
     overrides = data.get(name, {})
@@ -1532,14 +1551,17 @@ def stash_badge_na_rename(old_name: str, new_name: str) -> None:
             pass
 
 
-def _doc_is_alert(repo: Path, commit: str, path: str) -> bool:
-    """Alert-document heuristic for the R badge (see above)."""
-    if "alert" in Path(path).name.lower():
-        return True
+def _doc_flat_text(repo: Path, commit: str, path: str) -> str:
+    """A document's text, alphanumeric-only and lowercased,
+    for marker searches. Mailprint/screenshot PDFs compress
+    their text streams, so decompress those too; PDF text
+    arrives split into TJ fragments ("ema" "il@a" "ler"
+    "t." ...), so compare alphanumeric-only forms of both
+    sides. Cached per (commit, path); "" when unreadable."""
     key = (commit, path)
-    if key in _alert_cache:
-        return _alert_cache[key]
-    alert = False
+    if key in _doc_text_cache:
+        return _doc_text_cache[key]
+    flat = ""
     for rev in (commit, f"{commit}^3", "HEAD"):
         res = subprocess.run(
             ["git", "-C", str(repo), "show", f"{rev}:{path}"],
@@ -1547,26 +1569,70 @@ def _doc_is_alert(repo: Path, commit: str, path: str) -> bool:
         )
         if res.returncode == 0:
             data = res.stdout.lower()
-            # Mailprint/screenshot PDFs compress their text
-            # streams; decompress so sender/subject markers
-            # like "Bank Alert" are visible to the search.
             for chunk in res.stdout.split(b"stream"):
                 body = chunk.split(b"endstream")[0].strip(b"\r\n")
                 try:
                     data += zlib.decompress(body).lower()
                 except zlib.error:
                     pass
-            # PDF text arrives split into TJ fragments
-            # ("ema" "il@a" "ler" "t." ...), so compare
-            # alphanumeric-only forms of both sides.
-            flat = re.sub(rb"[^a-z0-9]", b"", data)
-            alert = any(
-                re.sub(rb"[^a-z0-9]", b"", m) in flat
-                for m in _ALERT_MARKERS
+            flat = re.sub(rb"[^a-z0-9]", b"", data).decode(
+                errors="ignore"
             )
             break
-    _alert_cache[key] = alert
-    return alert
+    _doc_text_cache[key] = flat
+    return flat
+
+
+def _flat_marker(marker: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", marker.lower())
+
+
+def _doc_is_alert(repo: Path, commit: str, path: str) -> bool:
+    """Alert-document heuristic (see above)."""
+    if "alert" in Path(path).name.lower():
+        return True
+    flat = _doc_flat_text(repo, commit, path)
+    return any(
+        _flat_marker(m.decode()) in flat
+        for m in _ALERT_MARKERS
+    )
+
+
+_BILL_FILENAME_MARKERS = (
+    "bill",
+    "invoice",
+    "statement",
+    "assessment",
+    "balancedue",
+    "amountdue",
+    "paymentdue",
+)
+_BILL_TEXT_MARKERS = (
+    "amount due",
+    "balance due",
+    "payment due",
+    "total due",
+    "please pay",
+    "pay by",
+    "due date",
+    "billing period",
+)
+
+
+def _doc_is_bill(repo: Path, commit: str, path: str) -> bool:
+    """Bill-document heuristic for the bill badge (see
+    above): a filename marker, or a due phrase in the
+    document text."""
+    name = re.sub(
+        r"[^a-z0-9]", "", Path(path).name.lower()
+    )
+    if any(marker in name for marker in _BILL_FILENAME_MARKERS):
+        return True
+    flat = _doc_flat_text(repo, commit, path)
+    return any(
+        _flat_marker(marker) in flat
+        for marker in _BILL_TEXT_MARKERS
+    )
 
 
 def stash_badges(
@@ -1575,7 +1641,7 @@ def stash_badges(
     files: list[dict],
     linked_docs: list[dict],
 ) -> list[dict]:
-    """The P and R readiness badges for one stash card.
+    """The bill, payment and plaid readiness badges.
 
     Each badge's state is its manual override when Marvin
     tapped one in (red/yellow/green/na), else the computed
@@ -1648,29 +1714,39 @@ def stash_badges(
                         or _committed_at_head(repo, path)
                     ):
                         doc_paths.append(path)
-    # R: green when any document is a real receipt, yellow
-    # when documents exist but every one is an alert.
+    # bill: green when any document is a bill/invoice/
+    # statement, yellow when the only documents are alerts,
+    # red otherwise. payment (the former R): green when any
+    # document is a real receipt, yellow when documents
+    # exist but every one is an alert, red when none.
+    bill_level = 0
     receipt_level = 0
     for path in dict.fromkeys(doc_paths):
         # A t/ preview copy stands for the file under f/.
         real = path[2:] if path.startswith("t/f/") else path
-        if _doc_is_alert(repo, commit, path) or (
+        alert = _doc_is_alert(repo, commit, path) or (
             real != path
             and _doc_is_alert(repo, commit, real)
-        ):
+        )
+        if alert:
+            bill_level = max(bill_level, 1)
             receipt_level = max(receipt_level, 1)
         else:
             receipt_level = 2
-            break
+        if _doc_is_bill(repo, commit, path) or (
+            real != path
+            and _doc_is_bill(repo, commit, real)
+        ):
+            bill_level = 2
     overrides = _badge_override_map().get(entry["name"], {})
     states = {0: "red", 1: "yellow", 2: "green"}
 
-    def badge(letter: str, label: str, level: int) -> dict:
+    def badge(key: str, level: int) -> dict:
         base_state = states[level]
-        override = overrides.get(letter)
+        override = overrides.get(key)
         return {
-            "letter": letter,
-            "label": label,
+            "key": key,
+            "label": key,
             "state": override or base_state,
             "base_state": base_state,
             "manual": override is not None,
@@ -1678,8 +1754,9 @@ def stash_badges(
         }
 
     return [
-        badge("P", "Plaid", plaid_level),
-        badge("R", "Receipt/document", receipt_level),
+        badge("bill", bill_level),
+        badge("payment", receipt_level),
+        badge("plaid", plaid_level),
     ]
 
 

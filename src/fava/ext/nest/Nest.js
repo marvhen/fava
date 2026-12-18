@@ -1148,7 +1148,7 @@ export default {
     // Readiness badges (Marvin, 2026-12-17): tapping a
     // badge cycles a manual override through every state:
     // auto -> red -> yellow -> green -> does-not-apply
-    // (gray, white letter) -> back to auto. Manual vs
+    // (gray, white text) -> back to auto. Manual vs
     // auto is told apart only by the badge title; no
     // ring/border (Marvin, 2026-12-17). The
     // override persists server-side by stash name and does
