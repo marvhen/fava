@@ -1145,61 +1145,224 @@ export default {
         // Storage unavailable; the toggle still works.
       }
     };
-    // Readiness badges (Marvin, 2026-12-17): tapping a
+    // Readiness badges (Marvin, 2026-12-17/18): tapping a
     // badge cycles a manual override through every state:
     // auto -> red -> yellow -> green -> does-not-apply
     // (gray, white text) -> back to auto. From auto red
-    // the first tap lands on yellow instead (Marvin,
-    // 2026-12-18): manual red would look identical, so
-    // the tap seemed not to work. The page sends its
-    // computed color as base_state so the server can
-    // skip that invisible step. Manual vs
-    // auto is told apart only by the badge title; no
-    // ring/border (Marvin, 2026-12-17). The
-    // override persists server-side by stash name and does
-    // not touch the stash or its log, so queue order is
+    // the first tap lands on yellow instead: manual red
+    // would look identical, so the tap seemed not to work.
+    // Manual vs auto is told apart only by the badge
+    // title; no ring/border.
+    //
+    // Clicks run through a small store (observable /
+    // redux pattern, no library): a tap dispatches an
+    // action, the reducer advances that badge's pending
+    // state, subscribers re-render it at once (optimistic,
+    // never disabled -- disabling flashed fava's
+    // not-allowed cursor), and a per-badge debounce sends
+    // only the final desired state to the server once
+    // clicks go quiet. The send is an explicit state, not
+    // a cycle step, so a retry or reorder cannot advance
+    // the badge past where Marvin left it. The override
+    // persists server-side by stash name and touches
+    // neither the stash nor its log, so queue order is
     // stable.
+    const BADGE_CYCLE = ["red", "yellow", "green", "na"];
+    const BADGE_DEBOUNCE_MS = 700;
+    const badgeNext = (override, baseState) => {
+      if (override == null) {
+        return baseState === "red" ? "yellow" : "red";
+      }
+      const idx = BADGE_CYCLE.indexOf(override);
+      return idx + 1 < BADGE_CYCLE.length
+        ? BADGE_CYCLE[idx + 1]
+        : null;
+    };
+    // Store: one entry per stash+badge.
+    //   confirmed: override the server last accepted
+    //              (null = auto)
+    //   pending:   override shown on screen; differs from
+    //              confirmed while a send is owed
+    //   version:   bumped per tap, so a send that resolves
+    //              after newer taps knows it is stale
+    const badgeStore = {
+      entries: new Map(),
+      listeners: new Set(),
+      subscribe(fn) {
+        this.listeners.add(fn);
+      },
+      dispatch(action) {
+        const entry = this.entries.get(action.key);
+        if (!entry) return;
+        if (action.type === "tap") {
+          entry.pending = badgeNext(
+            entry.pending,
+            entry.baseState,
+          );
+          entry.version += 1;
+        } else if (action.type === "saved") {
+          entry.confirmed = action.state;
+          entry.inFlight = false;
+        } else if (action.type === "failed") {
+          entry.inFlight = false;
+          // Revert only if no newer tap superseded the
+          // failed send; newer taps keep their state and
+          // their own debounced send will retry.
+          if (entry.version === action.version) {
+            entry.pending = entry.confirmed;
+          }
+        }
+        for (const fn of this.listeners) fn(entry, action);
+      },
+    };
+    const badgeRender = (entry) => {
+      const manual = entry.pending != null;
+      const state = manual ? entry.pending : entry.baseState;
+      entry.btn.dataset.state = state;
+      entry.btn.classList.remove(
+        "bp-badge-na",
+        "bp-badge-green",
+        "bp-badge-yellow",
+        "bp-badge-red",
+      );
+      entry.btn.classList.add(`bp-badge-${state}`);
+      entry.btn.title =
+        `${entry.label}: ${state} ` +
+        `(${manual ? "manual" : "auto"}; tap to cycle ` +
+        "red, yellow, green, does-not-apply, auto)";
+    };
+    const badgeFlush = (entry, useBeacon = false) => {
+      if (entry.timer != null) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+      if (entry.pending === entry.confirmed) return;
+      if (entry.inFlight) {
+        // Debounce expired mid-send; flush again as soon
+        // as that send resolves.
+        entry.flushDue = true;
+        return;
+      }
+      const state = entry.pending;
+      const version = entry.version;
+      const body = {
+        name: entry.name,
+        badge: entry.badge,
+        state: state ?? "auto",
+      };
+      if (useBeacon && navigator.sendBeacon) {
+        // Page is going away: beacon queues the send past
+        // unload. The state is explicit, so assuming it
+        // landed is safe even if the page comes back.
+        const queued = navigator.sendBeacon(
+          "stash-badge-set",
+          new Blob([JSON.stringify(body)], {
+            type: "application/json",
+          }),
+        );
+        if (queued) {
+          badgeStore.dispatch({
+            type: "saved",
+            key: entry.key,
+            state,
+          });
+          return;
+        }
+      }
+      entry.inFlight = true;
+      ctx.api
+        .post("stash-badge-set", body)
+        .then((res) => {
+          if (!res.ok) {
+            say(res.error ?? "Badge update failed.", true);
+            badgeStore.dispatch({
+              type: "failed",
+              key: entry.key,
+              version,
+            });
+            return;
+          }
+          badgeStore.dispatch({
+            type: "saved",
+            key: entry.key,
+            state: res.override ?? null,
+          });
+        })
+        .catch(() => {
+          say("Badge update failed.", true);
+          badgeStore.dispatch({
+            type: "failed",
+            key: entry.key,
+            version,
+          });
+        })
+        .finally(() => {
+          if (
+            entry.flushDue &&
+            entry.pending !== entry.confirmed
+          ) {
+            entry.flushDue = false;
+            badgeFlush(entry);
+          }
+        });
+    };
+    const badgeSchedule = (entry) => {
+      if (entry.timer != null) clearTimeout(entry.timer);
+      entry.timer = setTimeout(
+        () => badgeFlush(entry),
+        BADGE_DEBOUNCE_MS,
+      );
+    };
+    // Render + debounce are subscribers: every tap renders
+    // immediately and restarts that badge's quiet timer.
+    badgeStore.subscribe((entry, action) => {
+      badgeRender(entry);
+      if (action.type === "tap") badgeSchedule(entry);
+    });
     for (const btn of document.querySelectorAll(".bp-badge")) {
+      if (!(btn instanceof HTMLButtonElement)) continue;
+      const name = btn.dataset.name ?? "";
+      const badge = btn.dataset.badge ?? "";
+      const baseState = btn.dataset.baseState ?? "red";
+      const manual = btn.dataset.manual === "1";
+      const override = manual
+        ? (btn.dataset.state ?? baseState)
+        : null;
+      const entry = {
+        key: `${name}\0${badge}`,
+        btn,
+        name,
+        badge,
+        baseState,
+        label: btn.dataset.label ?? badge,
+        confirmed: override,
+        pending: override,
+        version: 0,
+        timer: null,
+        inFlight: false,
+        flushDue: false,
+      };
+      badgeStore.entries.set(entry.key, entry);
       btn.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!(btn instanceof HTMLButtonElement)) return;
-        btn.disabled = true;
-        ctx.api
-          .post("stash-badge-cycle", {
-            name: btn.dataset.name ?? "",
-            badge: btn.dataset.badge ?? "",
-            base_state: btn.dataset.baseState ?? "",
-          })
-          .then((res) => {
-            btn.disabled = false;
-            if (!res.ok) {
-              say(res.error ?? "Badge update failed.", true);
-              return;
-            }
-            const manual = res.override != null;
-            const state = manual
-              ? res.override
-              : (btn.dataset.baseState ?? "red");
-            btn.dataset.state = state;
-            btn.classList.remove(
-              "bp-badge-na",
-              "bp-badge-green",
-              "bp-badge-yellow",
-              "bp-badge-red",
-            );
-            btn.classList.add(`bp-badge-${state}`);
-            btn.title =
-              `${btn.dataset.label ?? ""}: ${state} ` +
-              `(${manual ? "manual" : "auto"}; tap to cycle ` +
-              "red, yellow, green, does-not-apply, auto)";
-          })
-          .catch(() => {
-            btn.disabled = false;
-            say("Badge update failed.", true);
-          });
+        badgeStore.dispatch({ type: "tap", key: entry.key });
       });
     }
+    // Flush owed sends before the page goes away or is
+    // hidden, so a tap inside the debounce window is not
+    // lost to navigation or an app switch.
+    window.addEventListener("pagehide", () => {
+      for (const entry of badgeStore.entries.values()) {
+        badgeFlush(entry, true);
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "hidden") return;
+      for (const entry of badgeStore.entries.values()) {
+        badgeFlush(entry);
+      }
+    });
     for (const link of document.querySelectorAll(".bp-stash-toggle")) {
       link.addEventListener("click", (event) => {
         event.preventDefault();

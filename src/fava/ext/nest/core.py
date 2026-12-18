@@ -1445,7 +1445,11 @@ def stash_linked_docs(
 # plaid/payment) and touches neither the stash nor its
 # log, so the revolving-door queue order does not change.
 # Manual vs auto is told apart only by the badge title in
-# the page; no ring/border (Marvin, 2026-12-17).
+# the page; no ring/border (Marvin, 2026-12-17). Taps are
+# debounced in the page and land here as one explicit
+# stash_badge_set per badge once clicks go quiet
+# (Marvin, 2026-12-18); stash_badge_cycle remains for a
+# stale page.
 BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
@@ -1558,6 +1562,44 @@ def stash_badge_cycle(
         "badge": badge,
         "override": nxt,
         "manual": nxt is not None,
+    }
+
+
+def stash_badge_set(
+    name: str, badge: str, state: str | None
+) -> dict:
+    """Set one badge's manual override to an explicit
+    state (red/yellow/green/na), or clear it back to
+    auto when state is None or "auto".
+
+    The page debounces taps locally (Marvin, 2026-12-18)
+    and sends only the final desired state once clicks
+    go quiet, so this is idempotent where the cycle
+    endpoint is not: a retried or reordered send cannot
+    advance the badge past where Marvin left it."""
+    badge = _BADGE_LEGACY_KEYS.get(badge, badge)
+    if badge not in _BADGE_KEYS:
+        raise BranchError(f"unknown badge: {badge}")
+    if state == "auto":
+        state = None
+    if state is not None and state not in _BADGE_CYCLE:
+        raise BranchError(f"unknown badge state: {state}")
+    data = _badge_override_map()
+    overrides = data.get(name, {})
+    if state is None:
+        overrides.pop(badge, None)
+    else:
+        overrides[badge] = state
+    if overrides:
+        data[name] = overrides
+    else:
+        data.pop(name, None)
+    _write_badge_override_map(data)
+    return {
+        "name": name,
+        "badge": badge,
+        "override": state,
+        "manual": state is not None,
     }
 
 

@@ -614,6 +614,24 @@ class Nest(FavaExtensionBase):
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
+    @extension_endpoint("stash-badge-set", ["POST"])
+    def stash_badge_set(self) -> Response:
+        """POST endpoint: set a readiness badge's manual
+        override to the explicit state the page settled
+        on after debouncing taps (red/yellow/green/na, or
+        auto to clear). Touches neither the stash nor its
+        log, so the queue order does not change."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_badge_set(
+                str(data.get("name", "")),
+                str(data.get("badge", "")),
+                str(data.get("state", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
     @extension_endpoint("stash-rename", ["POST"])
     def stash_rename(self) -> Response:
         """POST endpoint: rename a stash entry (by commit
