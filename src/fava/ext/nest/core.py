@@ -1430,8 +1430,15 @@ def stash_linked_docs(
 # Tapping a badge cycles a manual override through every
 # state (Marvin, 2026-12-17): auto (the computed traffic
 # color) -> red -> yellow -> green -> na (does-not-apply,
-# gray with white text) -> back to auto. The override
-# persists per stash NAME (names survive rebuilds) in
+# gray with white text) -> back to auto. One exception
+# (Marvin, 2026-12-18): when the computed color is red,
+# the first tap skips manual red -- auto red -> manual
+# red changes nothing on screen, so it looked like the
+# tap did not work -- and goes straight to yellow. Red
+# on such a badge is the auto state itself; manual red
+# is still the first tap from auto yellow or green. The
+# override persists per stash NAME (names survive
+# rebuilds) in
 # ~/.branch-review/stash-badge-na.json (the original
 # does-not-apply file; its old {name: ["P"]} list form is
 # read as an na override, and the old P/R keys migrate to
@@ -1504,11 +1511,20 @@ def _write_badge_override_map(
     tmp.replace(BADGE_NA_PATH)
 
 
-def stash_badge_cycle(name: str, badge: str) -> dict:
+def stash_badge_cycle(
+    name: str, badge: str, base_state: str | None = None
+) -> dict:
     """Advance one badge's manual override to the next
     state in the tap cycle: auto -> red -> yellow ->
     green -> na -> auto. Returns the new override (None
-    when back to auto)."""
+    when back to auto).
+
+    base_state is the badge's computed (auto) color, as
+    shown on the page. When it is red, the first tap from
+    auto skips manual red and lands on yellow, so every
+    tap visibly changes the badge (see above). A missing
+    or unrecognized base_state keeps the plain cycle, so
+    a stale page still works."""
     badge = _BADGE_LEGACY_KEYS.get(badge, badge)
     if badge not in _BADGE_KEYS:
         raise BranchError(f"unknown badge: {badge}")
@@ -1516,7 +1532,11 @@ def stash_badge_cycle(name: str, badge: str) -> dict:
     overrides = data.get(name, {})
     current = overrides.get(badge)
     if current is None:
-        nxt: str | None = _BADGE_CYCLE[0]
+        nxt: str | None = (
+            _BADGE_CYCLE[1]
+            if base_state == _BADGE_CYCLE[0]
+            else _BADGE_CYCLE[0]
+        )
     else:
         idx = _BADGE_CYCLE.index(current)
         nxt = (

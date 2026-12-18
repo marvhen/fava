@@ -1148,7 +1148,12 @@ export default {
     // Readiness badges (Marvin, 2026-12-17): tapping a
     // badge cycles a manual override through every state:
     // auto -> red -> yellow -> green -> does-not-apply
-    // (gray, white text) -> back to auto. Manual vs
+    // (gray, white text) -> back to auto. From auto red
+    // the first tap lands on yellow instead (Marvin,
+    // 2026-12-18): manual red would look identical, so
+    // the tap seemed not to work. The page sends its
+    // computed color as base_state so the server can
+    // skip that invisible step. Manual vs
     // auto is told apart only by the badge title; no
     // ring/border (Marvin, 2026-12-17). The
     // override persists server-side by stash name and does
@@ -1164,6 +1169,7 @@ export default {
           .post("stash-badge-cycle", {
             name: btn.dataset.name ?? "",
             badge: btn.dataset.badge ?? "",
+            base_state: btn.dataset.baseState ?? "",
           })
           .then((res) => {
             btn.disabled = false;

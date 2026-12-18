@@ -599,7 +599,8 @@ class Nest(FavaExtensionBase):
     def stash_badge_cycle(self) -> Response:
         """POST endpoint: advance a readiness badge's
         manual override one step in the tap cycle (auto ->
-        red -> yellow -> green -> na -> auto) for a stash
+        red -> yellow -> green -> na -> auto; from auto
+        red the first tap lands on yellow) for a stash
         (by name). Touches neither the stash nor its log,
         so the queue order does not change."""
         data = request.get_json(force=True)
@@ -607,6 +608,7 @@ class Nest(FavaExtensionBase):
             result = core.stash_badge_cycle(
                 str(data.get("name", "")),
                 str(data.get("badge", "")),
+                str(data.get("base_state", "")) or None,
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
