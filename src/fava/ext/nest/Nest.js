@@ -358,6 +358,7 @@ export default {
                       },
                       res2,
                       stashHash,
+                      pre,
                     );
                   })
                   .catch(() => {
@@ -1761,7 +1762,7 @@ export default {
             say("Sending to Muse failed.", true);
           });
       });
-      wrap.append(quickRow, textarea, editor, sendBtn);
+      wrap.append(quickRow, editor, textarea, sendBtn);
       return wrap;
     };
     // Stash message box: collapsed it shows only the
@@ -2027,6 +2028,7 @@ export default {
                 ),
           undefined,
           hash,
+          link.closest(".bp-actions") ?? link,
         );
       });
     }
@@ -2793,6 +2795,9 @@ export default {
                     payload,
                     `Creating one entry for ${payload.paths.length} files…`,
                   ),
+            undefined,
+            undefined,
+            bulkActions,
           );
         }
       });
@@ -4444,7 +4449,26 @@ export default {
       },
       () => editorSession.stash,
     );
-    const loadPartEditor = (paths, note, run, seed, stashHash) => {
+    // The editor section is a single shared node; move it
+    // directly under the button row that triggered it
+    // (Marvin, 2026-12-18) instead of leaving it at the top
+    // of the page, far from the button. Entry-edit buttons
+    // live inside a diff preview, so their anchor is that
+    // preview: the editor lands right under it.
+    const loadPartEditor = (
+      paths,
+      note,
+      run,
+      seed,
+      stashHash,
+      anchor,
+    ) => {
+      if (
+        anchor instanceof Element &&
+        editorSection instanceof HTMLElement
+      ) {
+        anchor.after(editorSection);
+      }
       editorSession.paths = [...paths];
       editorSession.run = run;
       editorSession.stash = stashHash ?? "";
@@ -4952,6 +4976,9 @@ export default {
                       payload,
                       `Creating an entry for ${path}…`,
                     ),
+              undefined,
+              undefined,
+              head,
             );
           } else if (act === "add-to-entry") {
             hideForms();
@@ -5218,6 +5245,8 @@ export default {
                           );
                         },
                         res2,
+                        undefined,
+                        pre,
                       );
                     })
                     .catch(() => {

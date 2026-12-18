@@ -216,7 +216,9 @@
      2026-11-30). */
   .bp-stash-body > .bp-actions { margin: 2px 0 6px; }
   /* A stashed file's rename/delete buttons sit under its
-     preview and show only while the file is expanded; the
+     name row (their panels directly under the buttons,
+     before the preview -- Marvin, 2026-12-18) and show
+     only while the file is expanded; the
      [hidden] rule is needed because .bp-actions sets a
      display that would otherwise beat the hidden attribute
      (Marvin, 2026-11-30). */
@@ -433,6 +435,7 @@
   {% for change in data["staged"] %}
   <div class="bp-file bp-staged-file" data-path="{{ change["path"] }}" data-kind="{{ change["kind"] }}" data-staged="1">
     <div class="bp-file-head"><span class="bp-head-main"><span class="bp-card-chevron">▸</span> {{ change["status"] }}&nbsp;&nbsp;{{ change["path"] }}<span class="bp-actions" hidden><a href="#" class="bp-doc-op bp-act" data-act="unstage">unstage</a>{% if not change["path"].endswith(".bean") and change["status"] != "D" %}<a href="#" class="bp-doc-op bp-act" data-act="add-to-entry">add to entry</a>{% endif %}</span></span><label class="bp-caboose"><input type="checkbox" class="bp-check-staged" aria-label="Select {{ change["path"] }}"></label></div>
+    <div class="bp-entry-panel" hidden></div>
     {% if change["kind"] == "pdf" %}
     <embed class="bp-media" type="application/pdf" hidden>
     {% elif change["kind"] == "image" %}
@@ -442,7 +445,6 @@
     {% else %}
     <pre hidden></pre>
     {% endif %}
-    <div class="bp-entry-panel" hidden></div>
   </div>
   {% endfor %}
 </div>
@@ -580,7 +582,6 @@
     <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a><span class="bp-badges">{% for badge in stash["badges"] %}<button type="button" class="bp-badge bp-badge-{{ badge["key"] }} bp-badge-{{ badge["state"] }}" data-name="{{ stash["name"] }}" data-badge="{{ badge["key"] }}" data-state="{{ badge["state"] }}" data-base-state="{{ badge["base_state"] }}" data-label="{{ badge["label"] }}" data-manual="{% if badge["manual"] %}1{% else %}0{% endif %}" title="{{ badge["label"] }}: {{ badge["state"] }} ({% if badge["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, auto)">{{ badge["label"] }}</button>{% endfor %}</span></div>
     <div class="bp-stash-body" hidden>
     <span class="bp-actions"><a href="#" class="bp-doc-op bp-stash-pop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply</a><a href="#" class="bp-doc-op bp-stash-apply-commit" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply &amp; Commit</a><a href="#" class="bp-doc-op bp-stash-rename" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-drop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">drop</a><a href="#" class="bp-doc-op bp-plaid-toggle">Plaid transactions</a><span class="bp-stash-links">{% for link in stash["links"]["prominent"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link-prominent">{{ link["label"] }}</a>{% endfor %}<details class="bp-links-menu"><summary>Links</summary><span class="bp-links-panel">{% for link in stash["links"]["menu"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link">{{ link["label"] }}</a>{% endfor %}<a href="#" class="bp-doc-op bp-links-edit">Edit links</a></span></details></span>{% if stash["name"] == "ReceiptDrop" %}<a href="#" class="bp-doc-op bp-stash-submit-all" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Submit to Muse</a>{% endif %}</span>
-    <div class="bp-stash-log" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}"><div class="bp-commit-files bp-stash-log-latest"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ stash["log"]["latest"] }}</a></div><div class="bp-stash-log-thread" hidden><div class="bp-stash-log-entries">{% for entry in stash["log"]["entries"] %}<div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ entry }}</a></div>{% endfor %}</div><div class="bp-stash-log-controls"></div></div></div>
     <pre class="bp-plaid-panel" hidden></pre>
     <div class="bp-form bp-stash-rename-form" data-hash="{{ stash["commit"] }}" hidden>
       <label>Name <input type="text" class="bp-stash-rename-name" value="{{ stash["name"] }}"></label>
@@ -594,10 +595,10 @@
       <button type="button" class="bp-submit">Rename</button>
       <button type="button" class="bp-cancel">Cancel</button>
     </div>
+    <div class="bp-stash-log" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}"><div class="bp-commit-files bp-stash-log-latest"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ stash["log"]["latest"] }}</a></div><div class="bp-stash-log-thread" hidden><div class="bp-stash-log-entries">{% for entry in stash["log"]["entries"] %}<div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file-btn bp-stash-log-msg">{{ entry }}</a></div>{% endfor %}</div><div class="bp-stash-log-controls"></div></div></div>
     {% for f in stash["files"] %}
     <div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file bp-stash-file-btn" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">{{ f["status"] }}&nbsp;&nbsp;{{ f["path"] }}</a></div>
     {% if not f["path"].endswith(".bean") and f["status"] != "D" %}<span class="bp-actions bp-stash-file-actions" hidden><a href="#" class="bp-doc-op bp-stash-file-rename" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-file-delete" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">delete</a>{% if stash["commit"] ~ "|" ~ f["path"] in data["stash_submitted"] %}<span class="bp-meta">submitted</span>{% else %}<a href="#" class="bp-doc-op bp-stash-file-submit" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Submit to Muse</a>{% endif %}{% if data["stashes"] | length > 1 %}<a href="#" class="bp-doc-op bp-stash-file-move" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Move to Stash</a>{% endif %}<a href="#" class="bp-doc-op bp-stash-file-create" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">Create Entry</a><a href="file?path={{ f["path"]|urlencode }}&stash={{ stash["commit"] }}&download=1" download data-remote class="bp-doc-op bp-stash-file-download">download</a></span>{% endif %}
-    <pre class="bp-commit-diff" hidden></pre>
     {% if not f["path"].endswith(".bean") and f["status"] != "D" %}
     <div class="bp-form bp-stash-file-rename-form" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}" hidden>
       <div class="bp-parts">
@@ -620,6 +621,7 @@
     </div>
     {% endif %}
     {% endif %}
+    <pre class="bp-commit-diff" hidden></pre>
     {% endfor %}
     {% for d in stash["linked_docs"] %}
     <div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file-btn bp-linked-doc" data-path="{{ d["path"] }}" data-kind="{{ d["kind"] }}">committed&nbsp;&nbsp;{{ d["path"] }}</a></div>
