@@ -1532,6 +1532,22 @@ export default {
         }
       });
     }
+    // A real link to the stash's solo page, next to the
+    // badges in the heading so it is reachable from the
+    // list without expanding first (Marvin, 2026-12-19:
+    // "a link and a copy link button"). No click handler:
+    // it navigates, unlike the name toggle above and the
+    // copy-link action below.
+    for (const link of document.querySelectorAll(
+      ".bp-stash-solo-link",
+    )) {
+      const card = link.closest(".bp-stash");
+      if (card && link instanceof HTMLAnchorElement) {
+        link.href = stashDeepLink(
+          card.dataset.name ?? "",
+        ).href;
+      }
+    }
     for (const link of document.querySelectorAll(
       ".bp-stash-copy-link",
     )) {
