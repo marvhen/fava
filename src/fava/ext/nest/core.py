@@ -3778,12 +3778,67 @@ def stash_entry_undo(
     return {"path": path, "change": entry["change"], "hash": new_commit}
 
 
+def _remove_doc_refs(
+    bean_path: str, text: str, target: str
+) -> tuple[str, int]:
+    """Remove doc lines in one bean text that reference
+    ``target`` (Marvin, 2026-12-19: deleting a file from a
+    stash also removes its reference from the bean entry).
+
+    References resolve by form (_resolve_doc_value: bare
+    filename under f/<book>/<payee>/, leading-slash rooted at
+    f/, f/-relative, full repo path); a t/ preview copy stands
+    for the file under f/. In a block a removal touches, the
+    remaining doc-n keys renumber contiguously from 1,
+    zero-padded to two digits while more than ten remain.
+    Returns (new_text, references_removed)."""
+    targets = {target}
+    if target.startswith("t/f/"):
+        targets.add(target[2:])
+    elif target.startswith("f/"):
+        targets.add("t/" + target)
+    lines = text.split("\n")
+    drop: set[int] = set()
+    for block in _split_blocks(text):
+        payee = _block_summary(block["text"])["payee"]
+        doc_lines: list[int] = []
+        removed_here = False
+        for i in range(block["start"], block["end"]):
+            m = _DOC_META_RE.match(lines[i])
+            if not m:
+                continue
+            if _resolve_doc_value(bean_path, payee, m.group(3)) in targets:
+                drop.add(i)
+                removed_here = True
+            elif m.group(2).startswith("doc-"):
+                doc_lines.append(i)
+        if removed_here and doc_lines:
+            width = 2 if len(doc_lines) > 10 else 1
+            for n, i in enumerate(doc_lines, 1):
+                m = _DOC_META_RE.match(lines[i])
+                indent, _key, value, tail = m.groups()
+                lines[i] = (
+                    f'{indent}doc-{n:0{width}d}: "{value}"{tail}'
+                )
+    if not drop:
+        return text, 0
+    kept = [ln for i, ln in enumerate(lines) if i not in drop]
+    return "\n".join(kept), len(drop)
+
+
 def stash_file_delete(repo: Path, commit: str, path: str) -> dict:
     """Take one file out of a stash entry: an added file is
     removed from the entry's trees; a modified file's stashed
     version is dropped (the trees go back to the base version
     of it), so the entry no longer touches the file. Bean
-    files are edited inside the stash, never deleted from it."""
+    files are edited inside the stash, never deleted from it.
+
+    When the file will not exist once taken out (it is not in
+    the base), doc lines in the stash's bean files that
+    reference it are removed too, remaining doc-n keys
+    renumbered (Marvin, 2026-12-19). A modified file reverts
+    to its committed version, so references to it stay valid
+    and are left alone."""
     if path.endswith(".bean"):
         raise BranchError(
             "bean files are edited in the stash, not deleted from it"
@@ -3795,21 +3850,72 @@ def stash_file_delete(repo: Path, commit: str, path: str) -> dict:
     base, index_commit = parents[0], parents[1]
     untracked = parents[2] if len(parents) > 2 else None
     base_entry = _tree_entry(repo, base, path)
-    kwargs: dict = {}
+    updates: dict[str, dict] = {"w": {}, "i": {}, "u": {}}
     if _tree_entry(repo, commit, path) is not None:
-        kwargs["w_tree"] = _tree_with(
-            repo, f"{commit}^{{tree}}", {path: base_entry}
-        )
+        updates["w"][path] = base_entry
     if _tree_entry(repo, index_commit, path) is not None:
-        kwargs["i_tree"] = _tree_with(
-            repo, f"{index_commit}^{{tree}}", {path: base_entry}
-        )
+        updates["i"][path] = base_entry
     if untracked and _tree_entry(repo, untracked, path) is not None:
-        kwargs["u_tree"] = _tree_with(
-            repo, f"{untracked}^{{tree}}", {path: None}
-        )
+        updates["u"][path] = None
+    refs_removed = 0
+    if base_entry is None:
+        # The file is gone once taken out: strip its doc
+        # references from every bean version the stash holds.
+        # The working tree version always; the index version
+        # only when it carries a staged change (an index still
+        # at base must not gain one); an untracked bean too.
+        bean_paths = [
+            p for p in _git(
+                repo, "ls-tree", "-r", "--name-only", commit, "--", "b"
+            ).stdout.splitlines()
+            if p.endswith(".bean") and not p.endswith("All.bean")
+        ]
+        if untracked:
+            bean_paths += [
+                p for p in _git(
+                    repo, "ls-tree", "-r", "--name-only",
+                    untracked, "--", "b",
+                ).stdout.splitlines()
+                if p.endswith(".bean")
+                and not p.endswith("All.bean")
+                and p not in bean_paths
+            ]
+        layers = [("w", commit, True), ("i", index_commit, False)]
+        if untracked:
+            layers.append(("u", untracked, True))
+        for bean_path in bean_paths:
+            if bean_path == path:
+                continue
+            base_text = _rev_text(repo, base, bean_path)
+            for layer, rev, always in layers:
+                entry = _tree_entry(repo, rev, bean_path)
+                if entry is None:
+                    continue
+                text = _rev_text(repo, rev, bean_path)
+                if text is None or (not always and text == base_text):
+                    continue
+                new_text, removed = _remove_doc_refs(
+                    bean_path, text, path
+                )
+                if removed:
+                    updates[layer][bean_path] = (
+                        entry[0], _hash_object(repo, new_text)
+                    )
+                    if layer in ("w", "u"):
+                        refs_removed += removed
+    kwargs: dict = {}
+    for layer, rev in (
+        ("w", commit), ("i", index_commit), ("u", untracked)
+    ):
+        if rev and updates[layer]:
+            kwargs[f"{layer}_tree"] = _tree_with(
+                repo, f"{rev}^{{tree}}", updates[layer]
+            )
     new_commit = _replace_stash(repo, commit, **kwargs)
-    return {"path": path, "hash": new_commit}
+    return {
+        "path": path, "hash": new_commit,
+        "refs_removed": refs_removed,
+    }
 
 
 def stash_file_rename(
