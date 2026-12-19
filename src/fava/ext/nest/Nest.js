@@ -1291,13 +1291,15 @@ export default {
     // Readiness badges (Marvin, 2026-12-17/18): tapping a
     // badge cycles a manual override through every state:
     // red -> yellow -> green -> does-not-apply (gray,
-    // white text) -> back to auto. The cycle is entered
-    // at the auto state's own position (Marvin,
-    // 2026-12-19): from auto yellow the first tap lands
-    // on green -- green always follows yellow -- from
-    // auto red on yellow, from auto green on
-    // does-not-apply. Entering at red regardless made
-    // auto yellow go backwards to red.
+    // white text) -> back to red (Marvin, 2026-12-19:
+    // gray goes back to red, not to auto). The cycle is
+    // entered at the auto state's own position: from auto
+    // yellow the first tap lands on green -- green always
+    // follows yellow -- from auto red on yellow, from
+    // auto green on does-not-apply. Entering at red
+    // regardless made auto yellow go backwards to red.
+    // Once tapped, a badge stays manual: no tap returns
+    // it to auto.
     // Manual vs auto is told apart only by the badge
     // title; no ring/border.
     //
@@ -1322,9 +1324,8 @@ export default {
       const current = override ?? baseState;
       const idx = BADGE_CYCLE.indexOf(current);
       if (idx < 0) return "red";
-      return idx + 1 < BADGE_CYCLE.length
-        ? BADGE_CYCLE[idx + 1]
-        : null;
+      // Wrap: gray (na) goes back to red, never to auto.
+      return BADGE_CYCLE[(idx + 1) % BADGE_CYCLE.length];
     };
     // Store: one entry per stash+badge.
     //   confirmed: override the server last accepted
@@ -1377,7 +1378,7 @@ export default {
       entry.btn.title =
         `${entry.label}: ${state} ` +
         `(${manual ? "manual" : "auto"}; tap to cycle ` +
-        "red, yellow, green, does-not-apply, auto)";
+        "red, yellow, green, does-not-apply, red)";
     };
     const badgeFlush = (entry, useBeacon = false) => {
       if (entry.timer != null) {

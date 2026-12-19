@@ -1495,15 +1495,15 @@ def stash_linked_docs(
 # phrase (e.g. a scanned bill) shows red until Marvin
 # taps it.
 # Tapping a badge cycles a manual override through every
-# state (Marvin, 2026-12-17): auto (the computed traffic
-# color) -> red -> yellow -> green -> na (does-not-apply,
-# gray with white text) -> back to auto. One exception
-# (Marvin, 2026-12-18): when the computed color is red,
-# the first tap skips manual red -- auto red -> manual
-# red changes nothing on screen, so it looked like the
-# tap did not work -- and goes straight to yellow. Red
-# on such a badge is the auto state itself; manual red
-# is still the first tap from auto yellow or green. The
+# state (Marvin, 2026-12-17; cycle revised 2026-12-19):
+# red -> yellow -> green -> na (does-not-apply, gray
+# with white text) -> back to red. Gray goes to red,
+# not back to auto, so once tapped a badge stays manual
+# and no tap returns it to auto. The cycle is entered
+# at the auto (computed) color's own position: auto red
+# -> yellow, auto yellow -> green, auto green -> na, so
+# every tap visibly changes the badge and green always
+# follows yellow. The
 # override persists per stash NAME (names survive
 # rebuilds) in
 # ~/.branch-review/stash-badge-na.json (the original
@@ -1594,39 +1594,31 @@ def stash_badge_cycle(
     name: str, badge: str, base_state: str | None = None
 ) -> dict:
     """Advance one badge's manual override to the next
-    state in the tap cycle: auto -> red -> yellow ->
-    green -> na -> auto. Returns the new override (None
-    when back to auto).
+    state in the tap cycle: red -> yellow -> green ->
+    na -> red (gray wraps to red, never back to auto).
+    Returns the new override (always a state, never
+    None).
 
     base_state is the badge's computed (auto) color, as
-    shown on the page. When it is red, the first tap from
-    auto skips manual red and lands on yellow, so every
-    tap visibly changes the badge (see above). A missing
-    or unrecognized base_state keeps the plain cycle, so
-    a stale page still works."""
+    shown on the page; the cycle is entered at its
+    position, so auto red -> yellow, auto yellow ->
+    green, auto green -> na. A missing or unrecognized
+    base_state enters at red, so a stale page still
+    works."""
     badge = _BADGE_LEGACY_KEYS.get(badge, badge)
     if badge not in _BADGE_KEYS:
         raise BranchError(f"unknown badge: {badge}")
     data = _badge_override_map()
     overrides = data.get(name, {})
     current = overrides.get(badge)
-    if current is None:
-        nxt: str | None = (
-            _BADGE_CYCLE[1]
-            if base_state == _BADGE_CYCLE[0]
-            else _BADGE_CYCLE[0]
-        )
-    else:
-        idx = _BADGE_CYCLE.index(current)
-        nxt = (
-            _BADGE_CYCLE[idx + 1]
-            if idx + 1 < len(_BADGE_CYCLE)
-            else None
-        )
-    if nxt is None:
-        overrides.pop(badge, None)
-    else:
-        overrides[badge] = nxt
+    start = current if current is not None else base_state
+    idx = (
+        _BADGE_CYCLE.index(start)
+        if start in _BADGE_CYCLE
+        else -1
+    )
+    nxt = _BADGE_CYCLE[(idx + 1) % len(_BADGE_CYCLE)]
+    overrides[badge] = nxt
     if overrides:
         data[name] = overrides
     else:
@@ -1636,7 +1628,7 @@ def stash_badge_cycle(
         "name": name,
         "badge": badge,
         "override": nxt,
-        "manual": nxt is not None,
+        "manual": True,
     }
 
 
