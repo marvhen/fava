@@ -1466,8 +1466,10 @@ def stash_linked_docs(
 # Stash readiness badges (Marvin, 2026-12-17, revised
 # 2026-12-18): after each stash's name, small oval badges
 # say whether the stash looks ready to commit, traffic-
-# signal style, in lifecycle order: bill, payment, plaid
-# (full words, Marvin 2026-12-18). Green = complete,
+# signal style, in lifecycle order: bill/alert, payment,
+# plaid (full words, Marvin 2026-12-18; the bill badge
+# renamed bill/alert 2026-12-19, display label only --
+# its internal key stays "bill"). Green = complete,
 # yellow = partially completed (slow down), red = not
 # satisfied (stop):
 #   bill green: a bill/invoice/statement/assessment
@@ -1518,6 +1520,13 @@ BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
 _BADGE_KEYS = ("bill", "payment", "plaid")
+# Display labels (Marvin, 2026-12-19): the bill badge
+# reads bill/alert; keys (and stored overrides) unchanged.
+_BADGE_LABELS = {
+    "bill": "bill/alert",
+    "payment": "payment",
+    "plaid": "plaid",
+}
 # Pre-2026-12-18 badge keys, migrated on read (and accepted
 # from a stale page): P was plaid, R was receipt/payment.
 _BADGE_LEGACY_KEYS = {"P": "plaid", "R": "payment"}
@@ -1767,7 +1776,7 @@ def stash_badges(
     files: list[dict],
     linked_docs: list[dict],
 ) -> list[dict]:
-    """The bill, payment and plaid readiness badges.
+    """The bill/alert, payment and plaid readiness badges.
 
     Each badge's state is its manual override when Marvin
     tapped one in (red/yellow/green/na), else the computed
@@ -1872,7 +1881,7 @@ def stash_badges(
         override = overrides.get(key)
         return {
             "key": key,
-            "label": key,
+            "label": _BADGE_LABELS[key],
             "state": override or base_state,
             "base_state": base_state,
             "manual": override is not None,
