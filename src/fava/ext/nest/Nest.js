@@ -1126,19 +1126,41 @@ export default {
     // Expanding a stash in the list writes its name into
     // the URL with replaceState, so the address bar always
     // holds a link to the open stash without piling up
-    // history entries; collapsing it takes the param back
-    // out. Each stash also gets a copy-link action, and
-    // its name link's href is the deep link itself, so
-    // long-press / right-click copy works too.
+    // history entries; collapsing it marks the URL as the
+    // list (?list=1). Each stash also gets a copy-link
+    // action, and its name link's href is the deep link
+    // itself, so long-press / right-click copy works too.
+    //
+    // Nest starts on the solo page with the newest stash
+    // (Marvin, 2026-12-18): no ?stash= and no ?list=1
+    // means solo-newest, and the back link is what asks
+    // for the list. Cards render in queue order, oldest
+    // last-activity at the top and newest at the bottom
+    // (core.sort_stashes_queue), so the newest stash is
+    // the last card -- the same end of the dropdown.
     let soloStashName = null;
     const stashDeepLink = (name) => {
       const url = new URL(window.location.href);
       if (name) {
         url.searchParams.set("stash", name);
+        url.searchParams.delete("list");
       } else {
         url.searchParams.delete("stash");
+        url.searchParams.set("list", "1");
       }
       return url;
+    };
+    const newestStashName = (excludeName = null) => {
+      const cards = [...document.querySelectorAll(".bp-stash")]
+        .filter(
+          (el) =>
+            el instanceof HTMLElement &&
+            el.dataset.name &&
+            el.dataset.name !== excludeName,
+        );
+      return cards.length
+        ? cards[cards.length - 1].dataset.name
+        : null;
     };
     const setStashParam = (name) => {
       try {
@@ -1163,16 +1185,13 @@ export default {
             .post(endpoint, { hash: link.dataset.hash ?? "" })
             .then((res) => {
               if (res.ok) {
-                // The stash is gone after apply/drop: a deep
-                // link naming it would only report not-found
-                // after the reload.
-                if (
-                  endpoint !== "stash-submit-all" &&
-                  new URLSearchParams(
-                    window.location.search,
-                  ).get("stash") === name
-                ) {
-                  setStashParam(null);
+                // The stash is gone after apply/commit/drop:
+                // land on the solo page of the next newest
+                // remaining stash (Marvin, 2026-12-18), or
+                // the list when none remain. Submit-all
+                // keeps its stash, so it stays put.
+                if (endpoint !== "stash-submit-all") {
+                  setStashParam(newestStashName(name));
                 }
                 window.location.reload();
               } else {
@@ -1534,11 +1553,16 @@ export default {
     }
     // A ?stash=<name> deep link wins over the sessionStorage
     // restore: it names the stash to show alone in its own
-    // page, expanded. Without one, the restore behaves as
-    // before.
-    const linkedStash = new URLSearchParams(
+    // page, expanded. With neither ?stash= nor ?list=1,
+    // Nest starts solo on the newest stash (Marvin,
+    // 2026-12-18); ?list=1 is the explicit full list,
+    // where the restore behaves as before.
+    const pageParams = new URLSearchParams(
       window.location.search,
-    ).get("stash");
+    );
+    const linkedStash =
+      pageParams.get("stash") ??
+      (pageParams.has("list") ? null : newestStashName());
     // Show one stash alone, expanded. Used for the deep
     // link on load and for the stash dropdown, which
     // switches in place instead of navigating: a full
@@ -1642,7 +1666,9 @@ export default {
       return false;
     };
     if (linkedStash) {
-      applySoloStash(linkedStash);
+      if (applySoloStash(linkedStash)) {
+        setStashParam(linkedStash);
+      }
       // A bfcache restore can bring back the page as it
       // was before the solo layout ran; re-assert it.
       window.addEventListener("pageshow", (event) => {
