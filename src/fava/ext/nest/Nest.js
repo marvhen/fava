@@ -1538,11 +1538,10 @@ export default {
         }
       });
     }
-    // A real link to the stash's solo page, next to the
-    // badges in the heading so it is reachable from the
-    // list without expanding first (Marvin, 2026-12-19:
-    // "a link and a copy link button"). No click handler:
-    // it navigates, unlike the name toggle above and the
+    // A real link to the stash's solo page, in the
+    // expanded card just before the copy-link button
+    // (Marvin, 2026-12-19). No click handler: it
+    // navigates, unlike the name toggle above and the
     // copy-link action below.
     for (const link of document.querySelectorAll(
       ".bp-stash-solo-link",
