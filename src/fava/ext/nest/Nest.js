@@ -1668,6 +1668,23 @@ export default {
     if (linkedStash) {
       if (applySoloStash(linkedStash)) {
         setStashParam(linkedStash);
+      } else {
+        // A stale deep link (that stash was committed,
+        // dropped, or renamed since the link was made --
+        // Booking Amazon 29.95, Marvin, 2026-12-18) must
+        // not strand the page on the list with no stash
+        // dropdown: fall back to the solo page on the
+        // newest stash, same as starting with no param.
+        // The not-found notice applySoloStash just showed
+        // stays up; a successful apply does not clear it.
+        const fallback = newestStashName();
+        if (
+          fallback &&
+          fallback !== linkedStash &&
+          applySoloStash(fallback)
+        ) {
+          setStashParam(fallback);
+        }
       }
       // A bfcache restore can bring back the page as it
       // was before the solo layout ran; re-assert it.
