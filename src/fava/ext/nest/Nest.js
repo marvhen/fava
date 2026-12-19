@@ -2689,9 +2689,6 @@ export default {
     // the unstaged selection above: the bulk bar's operations
     // act on working-tree files, not on the index.
     const stagedBulk = document.getElementById("bp-staged-bulk");
-    const stagedBulkCount = document.getElementById(
-      "bp-staged-bulk-count",
-    );
     const stagedStashSpan = document.getElementById("bp-staged-stash");
     const stagedStashForm = document.querySelector(".bp-stash-form");
     const stagedBoxes = () =>
@@ -2707,9 +2704,6 @@ export default {
       if (stagedBulk instanceof HTMLElement) {
         stagedBulk.classList.toggle("bp-disabled", n < 1);
       }
-      if (stagedBulkCount) {
-        stagedBulkCount.textContent = `${n} selected`;
-      }
       if (stagedStashSpan instanceof HTMLElement) {
         stagedStashSpan.classList.toggle("bp-disabled", n < 1);
       }
@@ -2722,31 +2716,6 @@ export default {
       box.addEventListener("change", refreshStagedBulk);
     }
     refreshStagedBulk();
-    // The staged tools' buttons stay hidden until the card
-    // is expanded by tapping its "N selected" head, like
-    // the bulk bar and the stash cards (Marvin,
-    // 2026-12-13). Collapsing also hides the stash form,
-    // which lives just below the tools card.
-    const stagedToolsHead = document.getElementById(
-      "bp-staged-tools-head",
-    );
-    const stagedToolsActions = document.querySelector(
-      ".bp-staged-tools-actions",
-    );
-    stagedToolsHead?.addEventListener("click", () => {
-      if (!(stagedToolsActions instanceof HTMLElement)) return;
-      stagedToolsActions.hidden = !stagedToolsActions.hidden;
-      const chevron =
-        stagedToolsHead.querySelector(".bp-card-chevron");
-      if (chevron)
-        chevron.textContent = stagedToolsActions.hidden ? "▸" : "▾";
-      if (
-        stagedToolsActions.hidden &&
-        stagedStashForm instanceof HTMLElement
-      ) {
-        stagedStashForm.hidden = true;
-      }
-    });
     document
       .getElementById("bp-staged-select-all")
       ?.addEventListener("click", (event) => {

@@ -83,22 +83,24 @@
      rules are needed because the flex display would
      otherwise beat the hidden attribute. */
   .bp-file .bp-actions, #bp-bulk .bp-actions,
-  .bp-staged-tools .bp-actions {
+  .bp-staged-tools-actions .bp-actions {
     display: flex; flex-wrap: wrap; gap: 6px;
     margin: 6px 0 2px; white-space: normal;
   }
   .bp-file .bp-actions[hidden], #bp-bulk .bp-actions[hidden],
-  .bp-staged-tools-actions[hidden] { display: none; }
   .bp-file .bp-actions a, #bp-bulk .bp-actions a,
-  .bp-staged-tools .bp-actions a { margin-right: 0; }
-  .bp-bulk-head, .bp-staged-tools-head { cursor: pointer; }
-  /* The staged tools keep their per-action spans (the
+  .bp-staged-tools-actions .bp-actions a { margin-right: 0; }
+  .bp-bulk-head { cursor: pointer; }
+  /* The staged tools sit directly under the Staged
+     changes heading, visible whenever the staged list
+     is expanded -- no summary card (Marvin,
+     2026-12-19). They keep their per-action spans (the
      disabled-state rules hang off them); the container
      lays the spans out as one wrapping button row. */
   .bp-staged-tools-actions {
-    display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px;
+    display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0;
   }
-  .bp-staged-tools .bp-actions { margin: 0; }
+  .bp-staged-tools-actions .bp-actions { margin: 0; }
   .bp-card-chevron { display: inline-block; width: 1em; color: #888; }
   .bp-part-toggle { margin-left: 4px; padding: 0 6px; font-size: 12px; cursor: pointer; }
   .bp-part-toggle:disabled { opacity: 0.4; cursor: default; }
@@ -119,7 +121,6 @@
   .bp-check { width: 20px; height: 20px; margin: 0; }
   #bp-bulk { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   #bp-bulk-count { white-space: nowrap; }
-  #bp-staged-bulk-count { white-space: nowrap; }
   #bp-bulk.bp-disabled .bp-actions a { opacity: 0.55; pointer-events: none; }
   #bp-bulk.bp-disabled .bp-actions a#bp-bulk-select-all { opacity: 1; pointer-events: auto; }
   #bp-bulk.bp-disabled .bp-actions a#bp-bulk-stage-all { opacity: 1; pointer-events: auto; }
@@ -133,7 +134,6 @@
   /* 16px: iOS focus-zoom on smaller text controls pans the
      page sideways at 50% zoom (Shelfie lesson, 2026-12-12). */
   .bp-commit-message { font-size: 16px; padding: 8px; box-sizing: border-box; }
-  .bp-staged-tools { border: 1px solid #ccc; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
   #bp-staged-actions.bp-disabled { opacity: 0.55; }
   #bp-staged-actions.bp-disabled a { pointer-events: none; }
   #bp-staged-bulk.bp-disabled { opacity: 0.55; }
@@ -435,7 +435,7 @@
 <div id="bp-staged">
 <h3 id="bp-staged-head">Staged changes ({{ data["staged"] | length }})</h3>
 <div id="bp-staged-list" hidden>
-  <div class="bp-staged-tools"><div class="bp-staged-tools-head" id="bp-staged-tools-head"><span class="bp-card-chevron">▸</span> <span id="bp-staged-bulk-count"></span></div><div class="bp-staged-tools-actions" hidden><span class="bp-actions"><a href="#" class="bp-doc-op" id="bp-staged-select-all">select all</a></span><span class="bp-actions{% if not data["staged"] %} bp-disabled{% endif %}" id="bp-staged-actions"><a href="#" class="bp-doc-op" id="bp-commit-staged">commit</a></span><span class="bp-actions bp-disabled" id="bp-staged-bulk"><a href="#" class="bp-doc-op" id="bp-bulk-unstage">unstage selected</a></span><span class="bp-actions bp-disabled" id="bp-staged-stash"><a href="#" class="bp-doc-op" id="bp-staged-stash-link">stash</a></span></div></div>
+  <div class="bp-staged-tools-actions"><span class="bp-actions"><a href="#" class="bp-doc-op" id="bp-staged-select-all">select all</a></span><span class="bp-actions{% if not data["staged"] %} bp-disabled{% endif %}" id="bp-staged-actions"><a href="#" class="bp-doc-op" id="bp-commit-staged">commit</a></span><span class="bp-actions bp-disabled" id="bp-staged-bulk"><a href="#" class="bp-doc-op" id="bp-bulk-unstage">unstage selected</a></span><span class="bp-actions bp-disabled" id="bp-staged-stash"><a href="#" class="bp-doc-op" id="bp-staged-stash-link">stash</a></span></div>
   <div class="bp-form bp-stash-form" hidden>
     <label>Stash <select class="bp-stash-target">
       <option value="">&lt;new stash&gt;</option>
