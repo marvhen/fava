@@ -3918,14 +3918,71 @@ def stash_file_delete(repo: Path, commit: str, path: str) -> dict:
     }
 
 
+def _rename_doc_refs(
+    bean_path: str, text: str, old: str, new: str
+) -> tuple[str, int]:
+    """Rename doc lines in one bean text that reference
+    ``old`` so they reference ``new`` (Marvin, 2026-12-19:
+    renaming a file in a stash renames its reference in the
+    bean entry to match).
+
+    References resolve by form (_resolve_doc_value: bare
+    filename under f/<book>/<payee>/, leading-slash rooted at
+    f/, f/-relative, full repo path); a t/ preview copy stands
+    for the file under f/. The rewritten value keeps the same
+    form -- a bare reference whose file leaves the payee
+    folder becomes the leading-slash form -- and the doc-n
+    key is preserved exactly. Returns (new_text, renamed)."""
+    targets = {old}
+    if old.startswith("t/f/"):
+        targets.add(old[2:])
+    elif old.startswith("f/"):
+        targets.add("t/" + old)
+    book = Path(bean_path).name[:2]
+    lines = text.split("\n")
+    renamed = 0
+    for block in _split_blocks(text):
+        payee = _block_summary(block["text"])["payee"]
+        for i in range(block["start"], block["end"]):
+            m = _DOC_META_RE.match(lines[i])
+            if not m:
+                continue
+            indent, key, value, tail = m.groups()
+            if _resolve_doc_value(bean_path, payee, value) not in targets:
+                continue
+            if "/" not in value:
+                if new.rsplit("/", 1)[0] == f"f/{book}/{payee}":
+                    new_value = new.rsplit("/", 1)[-1]
+                elif new.startswith("f/"):
+                    new_value = "/" + new[2:]
+                else:
+                    new_value = new
+            elif value.startswith("/"):
+                new_value = "/" + new[2:] if new.startswith("f/") else new
+            elif value.startswith("t/"):
+                new_value = (
+                    "t/" + new if new.startswith("f/") else new
+                )
+            elif value.startswith("f/"):
+                new_value = new
+            else:  # f/-relative form
+                new_value = new[2:] if new.startswith("f/") else new
+            if new_value != value:
+                lines[i] = f'{indent}{key}: "{new_value}"{tail}'
+                renamed += 1
+    if not renamed:
+        return text, 0
+    return "\n".join(lines), renamed
+
+
 def stash_file_rename(
     repo: Path, commit: str, path: str, new_path: str
 ) -> dict:
     """Rename one file inside a stash entry: the entry's trees
     trade the old path for the new one, carrying the stashed
-    content. A bean entry in the same stash that names the
-    file in a doc line keeps the old name until it is edited
-    -- the same rule as a working-tree rename."""
+    content, and doc lines in the stash's bean files that
+    reference the file are renamed to the new name/path in
+    the same rebuilt stash (Marvin, 2026-12-19)."""
     if path.endswith(".bean"):
         raise BranchError(
             "bean files are edited in the stash, not renamed in it"
@@ -3959,30 +4016,75 @@ def stash_file_rename(
         _tree_entry(repo, untracked, path) if untracked else None
     )
     i_entry = _tree_entry(repo, index_commit, path)
-    kwargs: dict = {}
+    updates: dict[str, dict] = {"w": {}, "i": {}, "u": {}}
     if u_entry is not None:
-        kwargs["u_tree"] = _tree_with(
-            repo, f"{untracked}^{{tree}}",
-            {path: None, new_path: u_entry},
-        )
+        updates["u"] = {path: None, new_path: u_entry}
     if w_entry is not None:
-        kwargs["w_tree"] = _tree_with(
-            repo, f"{commit}^{{tree}}",
-            {path: base_entry, new_path: w_entry},
-        )
+        updates["w"] = {path: base_entry, new_path: w_entry}
     if i_entry is not None and w_entry is not None:
         if i_entry[1] == w_entry[1]:
-            kwargs["i_tree"] = _tree_with(
-                repo, f"{index_commit}^{{tree}}",
-                {path: base_entry, new_path: i_entry},
-            )
+            updates["i"] = {path: base_entry, new_path: i_entry}
         elif base_entry is None or i_entry[1] != base_entry[1]:
             raise BranchError(
                 f"that stash holds different staged and unstaged "
                 f"versions of {path}; apply the stash to rename it"
             )
+    # Rename the file's doc references in every bean version
+    # the stash holds: the working tree version always; the
+    # index version only when it carries a staged change (an
+    # index still at base must not gain one); an untracked
+    # bean too -- the same layer rule as stash_file_delete.
+    refs_renamed = 0
+    bean_paths = [
+        p for p in _git(
+            repo, "ls-tree", "-r", "--name-only", commit, "--", "b"
+        ).stdout.splitlines()
+        if p.endswith(".bean") and not p.endswith("All.bean")
+    ]
+    if untracked:
+        bean_paths += [
+            p for p in _git(
+                repo, "ls-tree", "-r", "--name-only",
+                untracked, "--", "b",
+            ).stdout.splitlines()
+            if p.endswith(".bean")
+            and not p.endswith("All.bean")
+            and p not in bean_paths
+        ]
+    layers = [("w", commit, True), ("i", index_commit, False)]
+    if untracked:
+        layers.append(("u", untracked, True))
+    for bean_path in bean_paths:
+        base_text = _rev_text(repo, base, bean_path)
+        for layer, rev, always in layers:
+            entry = _tree_entry(repo, rev, bean_path)
+            if entry is None:
+                continue
+            text = _rev_text(repo, rev, bean_path)
+            if text is None or (not always and text == base_text):
+                continue
+            new_text, renamed = _rename_doc_refs(
+                bean_path, text, path, new_path
+            )
+            if renamed:
+                updates[layer][bean_path] = (
+                    entry[0], _hash_object(repo, new_text)
+                )
+                if layer in ("w", "u"):
+                    refs_renamed += renamed
+    kwargs: dict = {}
+    for layer, rev in (
+        ("w", commit), ("i", index_commit), ("u", untracked)
+    ):
+        if rev and updates[layer]:
+            kwargs[f"{layer}_tree"] = _tree_with(
+                repo, f"{rev}^{{tree}}", updates[layer]
+            )
     new_commit = _replace_stash(repo, commit, **kwargs)
-    return {"path": path, "new_path": new_path, "hash": new_commit}
+    return {
+        "path": path, "new_path": new_path, "hash": new_commit,
+        "refs_renamed": refs_renamed,
+    }
 
 
 def stash_rename(repo: Path, commit: str, new_name: str) -> dict:
