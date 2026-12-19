@@ -56,6 +56,16 @@ export default {
       className: "fa fa-align-left",
       title: "Toggle Line Wrap",
     };
+    // Reload-from-disk toolbar button: re-reads the open file
+    // so outside edits show without a whole-page refresh.
+    // reloadFile is assigned below, once openFile exists.
+    let reloadFile = () => {};
+    const refreshButton = {
+      name: "reload-file",
+      action: () => reloadFile(),
+      className: "fa fa-refresh",
+      title: "Reload File From Disk",
+    };
     const editor = new EasyMDECtor({
       element: textEl,
       autoDownloadFontAwesome: false,
@@ -80,6 +90,7 @@ export default {
         "fullscreen",
         "|",
         wrapButton,
+        refreshButton,
         "|",
         "guide",
       ],
@@ -94,12 +105,28 @@ export default {
     let currentSha = "";
     let loadedSource = "";
 
+    // The open file lives in the URL as ?file=<name>, so a
+    // refresh (or a copied link) reopens the same file with
+    // its current contents instead of a blank editor. Other
+    // query params are preserved; replaceState keeps file
+    // switches out of the back-button history.
+    const setUrlFile = (name) => {
+      const url = new URL(window.location.href);
+      if (name) {
+        url.searchParams.set("file", name);
+      } else {
+        url.searchParams.delete("file");
+      }
+      window.history.replaceState(null, "", url);
+    };
+
     // The file picker is a dropdown on desktop and mobile
     // alike. Its last option is <create new file>, which
     // reveals the name box; picking a file opens it.
     selectEl.addEventListener("change", () => {
       const value = selectEl.value;
       if (value === "__new__") {
+        setUrlFile("");
         newRow.classList.add("md-show");
         window.setTimeout(() => editor.codemirror.refresh(), 60);
         newName.focus();
@@ -132,30 +159,58 @@ export default {
       selectEl.value = hasOption ? currentName : "__new__";
     };
 
-    const openFile = (name) => {
-      if (name === currentName) return;
-      if (dirty() && !window.confirm("Discard unsaved changes?")) return;
+    const openFile = (name, force = false, keepMode = false) => {
+      if (name === currentName && !force) {
+        setUrlFile(currentName);
+        return;
+      }
+      if (dirty() && !window.confirm("Discard unsaved changes?")) {
+        markOpen();
+        return;
+      }
       say(`Loading ${name}…`);
       ctx.api
         .get("read", { name })
         .then((res) => {
           if (!res.ok) {
             say(res.error ?? "Could not open that file.", true);
+            markOpen();
             return;
           }
           currentName = res.name;
           currentSha = res.sha256sum;
           loadedSource = res.source;
+          const wasPreview = editor.isPreviewActive();
           editor.value(res.source);
           // Files start out in view (preview) mode; the toolbar
-          // eye button switches back to editing.
-          if (!editor.isPreviewActive()) editor.togglePreview();
+          // eye button switches back to editing. A reload keeps
+          // whichever mode he was in.
+          if (keepMode) {
+            if (editor.isPreviewActive() !== wasPreview) {
+              editor.togglePreview();
+            }
+          } else if (!editor.isPreviewActive()) {
+            editor.togglePreview();
+          }
           savedEl.textContent = "";
           refreshSave();
           say("");
           markOpen();
+          setUrlFile(currentName);
         })
-        .catch(() => say("Could not open that file.", true));
+        .catch(() => {
+          say("Could not open that file.", true);
+          markOpen();
+        });
+    };
+
+    reloadFile = () => {
+      if (!currentName) {
+        say("Pick a file first, then reload it.", true);
+        return;
+      }
+      // openFile asks before discarding unsaved changes.
+      openFile(currentName, true, true);
     };
 
     const doSave = () => {
@@ -184,7 +239,10 @@ export default {
           savedEl.textContent = `Saved ${new Date().toLocaleTimeString()}`;
           say("");
           refreshSave();
-          if (wasNew) window.location.reload();
+          if (wasNew) {
+            setUrlFile(currentName);
+            window.location.reload();
+          }
         })
         .catch(() => {
           saveButtons.forEach((btn) => {
@@ -207,6 +265,7 @@ export default {
       }
       if (!name.toLowerCase().endsWith(".md")) name += ".md";
       if (dirty() && !window.confirm("Discard unsaved changes?")) return;
+      setUrlFile("");
       currentName = name;
       currentSha = "";
       loadedSource = "";
@@ -219,5 +278,12 @@ export default {
       markOpen();
       editor.codemirror.focus();
     });
+
+    // Refresh / deep link: reopen the file named in the URL,
+    // reading its current contents from disk.
+    const linkedFile = new URLSearchParams(window.location.search).get(
+      "file",
+    );
+    if (linkedFile) openFile(linkedFile);
   },
 };
