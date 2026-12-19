@@ -1290,10 +1290,14 @@ export default {
     };
     // Readiness badges (Marvin, 2026-12-17/18): tapping a
     // badge cycles a manual override through every state:
-    // auto -> red -> yellow -> green -> does-not-apply
-    // (gray, white text) -> back to auto. From auto red
-    // the first tap lands on yellow instead: manual red
-    // would look identical, so the tap seemed not to work.
+    // red -> yellow -> green -> does-not-apply (gray,
+    // white text) -> back to auto. The cycle is entered
+    // at the auto state's own position (Marvin,
+    // 2026-12-19): from auto yellow the first tap lands
+    // on green -- green always follows yellow -- from
+    // auto red on yellow, from auto green on
+    // does-not-apply. Entering at red regardless made
+    // auto yellow go backwards to red.
     // Manual vs auto is told apart only by the badge
     // title; no ring/border.
     //
@@ -1313,10 +1317,11 @@ export default {
     const BADGE_CYCLE = ["red", "yellow", "green", "na"];
     const BADGE_DEBOUNCE_MS = 700;
     const badgeNext = (override, baseState) => {
-      if (override == null) {
-        return baseState === "red" ? "yellow" : "red";
-      }
-      const idx = BADGE_CYCLE.indexOf(override);
+      // No override yet: the badge sits at its auto
+      // state, so advance from there, not from red.
+      const current = override ?? baseState;
+      const idx = BADGE_CYCLE.indexOf(current);
+      if (idx < 0) return "red";
       return idx + 1 < BADGE_CYCLE.length
         ? BADGE_CYCLE[idx + 1]
         : null;
