@@ -1139,6 +1139,7 @@ export default {
     // (core.sort_stashes_queue), so the newest stash is
     // the last card -- the same end of the dropdown.
     let soloStashName = null;
+    let staleStashName = null;
     const stashDeepLink = (name) => {
       const url = new URL(window.location.href);
       if (name) {
@@ -1574,6 +1575,88 @@ export default {
     // Fava's auto-reload re-render. In place, nothing
     // reloads; the URL still syncs to the deep link, so
     // a manual reload lands on the same stash.
+    // Own page: hide every other section. The editor
+    // section is left alone -- it relocates under the
+    // button row that opens it, inside the chosen card.
+    // Never hide an ancestor of the chosen card: the
+    // stashes once nested inside #bp-changes (template
+    // closed it after them), so hiding that section hid
+    // the card too -- dropdown and heading showed, body
+    // blank (Marvin, 2026-12-18). The section heads/lists
+    // are hidden by name so unhiding an ancestor
+    // container cannot resurrect them. With no card
+    // (stale deep link) every section hides, leaving a
+    // blank area below the dropdown.
+    const hideSoloSections = (card) => {
+      for (const el of document.querySelectorAll(
+        ".bp-branch-row, #bp-commits-head, #bp-commits," +
+          " #bp-staged, #bp-staged-head, #bp-staged-list," +
+          " #bp-changes, #bp-changes-head," +
+          " #bp-changes-list, #bp-stashes-head",
+      )) {
+        if (
+          el instanceof HTMLElement &&
+          !(card && el.contains(card))
+        ) {
+          el.hidden = true;
+        }
+      }
+    };
+    // Instead of the branch dropdown (hidden above), a
+    // stash dropdown switches stash to stash (Marvin,
+    // 2026-12-18), in place -- see applySoloStash. With
+    // no name selected (stale deep link) a blank option
+    // stands in, so the dropdown shows nothing selected
+    // until Marvin picks a stash from it.
+    const showStashSwitch = (selectedName) => {
+      const back = document.getElementById("bp-stash-back");
+      const backLink = back?.querySelector("a");
+      if (back instanceof HTMLElement) back.hidden = false;
+      if (backLink instanceof HTMLAnchorElement) {
+        backLink.href = stashDeepLink(null).href;
+      }
+      const stashSwitch =
+        document.getElementById("bp-stash-switch");
+      const stashSelect =
+        document.getElementById("bp-stash-select");
+      if (stashSwitch instanceof HTMLElement) {
+        stashSwitch.hidden = false;
+      }
+      if (stashSelect instanceof HTMLSelectElement) {
+        let placeholder = stashSelect.querySelector(
+          'option[value=""]',
+        );
+        if (!selectedName && !placeholder) {
+          placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = "";
+          stashSelect.prepend(placeholder);
+        }
+        if (selectedName && placeholder) {
+          placeholder.remove();
+        }
+        stashSelect.value = selectedName ?? "";
+        if (!stashSelect.dataset.bpWired) {
+          stashSelect.dataset.bpWired = "1";
+          stashSelect.addEventListener("change", () => {
+            const picked = stashSelect.value;
+            if (!picked) return;
+            setStashParam(picked);
+            if (applySoloStash(picked)) {
+              // Clear any stale-link error; the picked
+              // stash is on screen now.
+              say("");
+              // The card swapped under the dropdown;
+              // bring the dropdown (and the card right
+              // below it) back to the top of the view
+              // instead of leaving the scroll wherever
+              // the previous card had it.
+              stashSwitch?.scrollIntoView({ block: "start" });
+            }
+          });
+        }
+      }
+    };
     const applySoloStash = (name) => {
       const card = [
         ...document.querySelectorAll(".bp-stash"),
@@ -1581,116 +1664,78 @@ export default {
         (el) =>
           el instanceof HTMLElement && el.dataset.name === name,
       );
-      if (card) {
-        soloStashName = name;
-        // Own page: hide every other section and stash
-        // card. The editor section is left alone -- it
-        // relocates under the button row that opens it,
-        // inside this card. Never hide an ancestor of the
-        // chosen card, and unhide its ancestors: the
-        // stashes once nested inside #bp-changes (template
-        // closed it after them), so hiding that section
-        // hid the card too -- dropdown and heading showed,
-        // body blank (Marvin, 2026-12-18). The section
-        // heads/lists are hidden by name so unhiding an
-        // ancestor container cannot resurrect them.
-        for (
-          let a = card.parentElement;
-          a && a !== document.body;
-          a = a.parentElement
-        ) {
-          if (a instanceof HTMLElement) a.hidden = false;
-        }
-        for (const el of document.querySelectorAll(
-          ".bp-branch-row, #bp-commits-head, #bp-commits," +
-            " #bp-staged, #bp-staged-head, #bp-staged-list," +
-            " #bp-changes, #bp-changes-head," +
-            " #bp-changes-list, #bp-stashes-head",
-        )) {
-          if (
-            el instanceof HTMLElement &&
-            !el.contains(card)
-          ) {
-            el.hidden = true;
-          }
-        }
-        for (const other of document.querySelectorAll(
-          ".bp-stash",
-        )) {
-          if (other instanceof HTMLElement) {
-            other.hidden = other !== card;
-          }
-        }
-        const stashesBox =
-          document.getElementById("bp-stashes");
-        if (stashesBox) stashesBox.hidden = false;
-        const back = document.getElementById("bp-stash-back");
-        const backLink = back?.querySelector("a");
-        if (back instanceof HTMLElement) back.hidden = false;
-        if (backLink instanceof HTMLAnchorElement) {
-          backLink.href = stashDeepLink(null).href;
-        }
-        // Instead of the branch dropdown (hidden above), a
-        // stash dropdown switches stash to stash (Marvin,
-        // 2026-12-18), in place -- see applySoloStash.
-        const stashSwitch =
-          document.getElementById("bp-stash-switch");
-        const stashSelect =
-          document.getElementById("bp-stash-select");
-        if (stashSwitch instanceof HTMLElement) {
-          stashSwitch.hidden = false;
-        }
-        if (stashSelect instanceof HTMLSelectElement) {
-          stashSelect.value = name;
-          if (!stashSelect.dataset.bpWired) {
-            stashSelect.dataset.bpWired = "1";
-            stashSelect.addEventListener("change", () => {
-              const picked = stashSelect.value;
-              if (!picked) return;
-              setStashParam(picked);
-              if (applySoloStash(picked)) {
-                // The card swapped under the dropdown;
-                // bring the dropdown (and the card right
-                // below it) back to the top of the view
-                // instead of leaving the scroll wherever
-                // the previous card had it.
-                stashSwitch?.scrollIntoView({ block: "start" });
-              }
-            });
-          }
-        }
-        setStashOpen(card, true);
-        return true;
+      if (!card) return false;
+      soloStashName = name;
+      staleStashName = null;
+      for (
+        let a = card.parentElement;
+        a && a !== document.body;
+        a = a.parentElement
+      ) {
+        if (a instanceof HTMLElement) a.hidden = false;
       }
-      say(`Stash “${name}” not found.`, true);
-      return false;
+      hideSoloSections(card);
+      for (const other of document.querySelectorAll(
+        ".bp-stash",
+      )) {
+        if (other instanceof HTMLElement) {
+          other.hidden = other !== card;
+        }
+      }
+      const stashesBox =
+        document.getElementById("bp-stashes");
+      if (stashesBox) stashesBox.hidden = false;
+      showStashSwitch(name);
+      setStashOpen(card, true);
+      return true;
+    };
+    // A stale deep link (that stash was committed,
+    // dropped, or renamed since the link was made --
+    // Booking Amazon 29.95, Marvin, 2026-12-18) shows
+    // the stash dropdown with nothing selected, a blank
+    // area below it, and a red message that the stash
+    // does not exist (Marvin, 2026-12-18, superseding
+    // the fall-back-to-newest behavior). Picking a stash
+    // from the dropdown then shows it solo. The stale
+    // ?stash= stays in the URL, so a reload lands here
+    // again rather than silently switching stashes.
+    const applyStaleStash = (name) => {
+      soloStashName = null;
+      staleStashName = name;
+      hideSoloSections(null);
+      for (const other of document.querySelectorAll(
+        ".bp-stash",
+      )) {
+        if (other instanceof HTMLElement) {
+          other.hidden = true;
+        }
+      }
+      const stashesBox =
+        document.getElementById("bp-stashes");
+      if (stashesBox) stashesBox.hidden = true;
+      const editorSection = document.getElementById(
+        "bp-editor-section",
+      );
+      if (editorSection instanceof HTMLElement) {
+        editorSection.hidden = true;
+      }
+      showStashSwitch(null);
+      say(`Stash “${name}” does not exist.`, true);
     };
     if (linkedStash) {
       if (applySoloStash(linkedStash)) {
         setStashParam(linkedStash);
-      } else {
-        // A stale deep link (that stash was committed,
-        // dropped, or renamed since the link was made --
-        // Booking Amazon 29.95, Marvin, 2026-12-18) must
-        // not strand the page on the list with no stash
-        // dropdown: fall back to the solo page on the
-        // newest stash, same as starting with no param.
-        // The not-found notice applySoloStash just showed
-        // stays up; a successful apply does not clear it.
-        const fallback = newestStashName();
-        if (
-          fallback &&
-          fallback !== linkedStash &&
-          applySoloStash(fallback)
-        ) {
-          setStashParam(fallback);
-        }
+      } else if (pageParams.has("stash")) {
+        applyStaleStash(linkedStash);
       }
       // A bfcache restore can bring back the page as it
       // was before the solo layout ran; re-assert it.
       window.addEventListener("pageshow", (event) => {
-        if (event.persisted && soloStashName) {
+        if (!event.persisted) return;
+        if (soloStashName) {
           applySoloStash(soloStashName);
+        } else if (staleStashName) {
+          applyStaleStash(staleStashName);
         }
       });
     } else {
@@ -1715,6 +1760,7 @@ export default {
         // Storage unavailable; all stashes start collapsed.
       }
     }
+
     // Rename a stash: the form under its heading carries the
     // new name (Marvin, 2026-11-30). Opening the form expands
     // the card so the form is visible.
