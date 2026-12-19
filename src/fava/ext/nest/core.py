@@ -1466,17 +1466,18 @@ def stash_linked_docs(
 # Stash readiness badges (Marvin, 2026-12-17, revised
 # 2026-12-18): after each stash's name, small oval badges
 # say whether the stash looks ready to commit, traffic-
-# signal style, in lifecycle order: bill/alert, payment,
-# plaid (full words, Marvin 2026-12-18; the bill badge
-# renamed bill/alert 2026-12-19, display label only --
-# its internal key stays "bill"). Green = complete,
+# signal style, in lifecycle order: bill/alert,
+# receipt/payment, plaid (full words, Marvin 2026-12-18;
+# the bill badge renamed bill/alert and the payment badge
+# renamed receipt/payment 2026-12-19, display labels only
+# -- internal keys stay "bill"/"payment"). Green = complete,
 # yellow = partially completed (slow down), red = not
 # satisfied (stop):
 #   bill green: a bill/invoice/statement/assessment
 #     document (filename marker, or a due phrase such as
 #     "amount due" in the document text); yellow: only an
 #     alert document; red: no bill document.
-#   payment green: a real receipt/document (the former R
+#   receipt/payment green: a real receipt/document (former R
 #     badge); yellow: only an alert document; red: no
 #     document.
 #   plaid green: a plaid-n line without [pending] in a
@@ -1521,10 +1522,11 @@ BADGE_NA_PATH = (
 )
 _BADGE_KEYS = ("bill", "payment", "plaid")
 # Display labels (Marvin, 2026-12-19): the bill badge
-# reads bill/alert; keys (and stored overrides) unchanged.
+# reads bill/alert and the payment badge reads
+# receipt/payment; keys (and stored overrides) unchanged.
 _BADGE_LABELS = {
     "bill": "bill/alert",
-    "payment": "payment",
+    "payment": "receipt/payment",
     "plaid": "plaid",
 }
 # Pre-2026-12-18 badge keys, migrated on read (and accepted
@@ -1776,7 +1778,7 @@ def stash_badges(
     files: list[dict],
     linked_docs: list[dict],
 ) -> list[dict]:
-    """The bill/alert, payment and plaid readiness badges.
+    """The bill/alert, receipt/payment and plaid badges.
 
     Each badge's state is its manual override when Marvin
     tapped one in (red/yellow/green/na), else the computed
@@ -1851,7 +1853,7 @@ def stash_badges(
                         doc_paths.append(path)
     # bill: green when any document is a bill/invoice/
     # statement, yellow when the only documents are alerts,
-    # red otherwise. payment (the former R): green when any
+    # red otherwise. receipt/payment (former R): green when any
     # document is a real receipt, yellow when documents
     # exist but every one is an alert, red when none.
     bill_level = 0
