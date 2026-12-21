@@ -3,12 +3,15 @@
    its children and clicking it (or its row) expands the
    immediate children; a leaf badge tap cycles its status
    and clicking its row expands the message editor
-   (Marvin, 2026-12-21). #}
+   (Marvin, 2026-12-21). Beside the badge shows only the
+   check's saved message, if any -- no message, no text;
+   the description shows on badge hover and in the
+   expanded editor (Marvin, 2026-12-21). #}
 {% macro check_node(check) %}
 <div class="bp-check-node" data-check-id="{{ check["id"] }}" data-parent="{% if check["is_parent"] %}1{% else %}0{% endif %}" data-state="{{ check["state"] }}">
   <div class="bp-check-row">
-    <button type="button" class="bp-badge bp-check-badge bp-badge-{{ check["state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["state"] }}" data-base-state="{{ check["base_state"] }}" data-label="{{ check["name"] }}" data-manual="{% if check["manual"] %}1{% else %}0{% endif %}" title="{{ check["name"] }}: {{ check["state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, red){% endif %}">{{ check["name"] }}</button>
-    <button type="button" class="bp-check-toggle" aria-expanded="false"><span class="bp-check-chevron">▸</span> <span class="bp-check-desc">{{ check["description"] }}</span>{% if check["message"] %}<span class="bp-check-message-preview">{{ check["message"] }}</span>{% endif %}</button>
+    <button type="button" class="bp-badge bp-check-badge bp-badge-{{ check["state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["state"] }}" data-base-state="{{ check["base_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["manual"] %}1{% else %}0{% endif %}" title="{% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, red){% endif %}">{{ check["name"] }}</button>
+    <button type="button" class="bp-check-toggle" aria-expanded="false"><span class="bp-check-chevron">▸</span>{% if check["message"] %} <span class="bp-check-message-preview">{{ check["message"] }}</span>{% endif %}</button>
   </div>
   {% if check["is_parent"] %}
   <div class="bp-check-children" hidden>
@@ -16,6 +19,7 @@
   </div>
   {% else %}
   <div class="bp-check-editor" hidden>
+    {% if check["description"] %}<div class="bp-check-editor-desc">{{ check["description"] }}</div>{% endif %}
     <textarea class="bp-check-message" rows="2" maxlength="200" placeholder="Short message for this check, optional (200 characters max)">{{ check["message"] }}</textarea>
     <div class="bp-check-editor-row">
       <button type="button" class="bp-doc-op bp-check-message-save">Save message</button>
@@ -249,8 +253,8 @@
   .bp-check-badge { flex: 0 1 auto; max-width: 100%; }
   .bp-check-toggle { flex: 1 1 160px; min-width: 0; text-align: left; background: none; border: none; padding: 2px 0; font-size: 13px; color: #222; cursor: pointer; overflow-wrap: anywhere; }
   .bp-check-chevron { display: inline-block; width: 1em; color: #888; }
-  .bp-check-desc { color: #666; }
-  .bp-check-message-preview { display: block; margin-left: 1em; color: #222; overflow-wrap: anywhere; }
+  .bp-check-message-preview { color: #222; overflow-wrap: anywhere; }
+  .bp-check-editor-desc { color: #666; font-size: 13px; margin-bottom: 6px; overflow-wrap: anywhere; }
   .bp-check-children { margin-left: 14px; padding-left: 8px; border-left: 1px solid #ddd; }
   .bp-check-children[hidden], .bp-check-editor[hidden], .bp-check-config[hidden] { display: none; }
   .bp-check-editor { margin: 4px 0 6px 14px; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; box-sizing: border-box; }

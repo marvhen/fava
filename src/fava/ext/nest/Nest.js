@@ -1788,7 +1788,10 @@ export default {
           paintCheckBadge(
             btn,
             state,
-            `${btn.dataset.label ?? ""}: ${state} ` +
+            (btn.dataset.description
+              ? `${btn.dataset.description} — `
+              : "") +
+              `${btn.dataset.label ?? ""}: ${state} ` +
               "(from its children; tap to expand)",
           );
         }
@@ -1829,7 +1832,8 @@ export default {
       paintCheckBadge(
         entry.btn,
         state,
-        `${entry.label}: ${state} ` +
+        (entry.description ? `${entry.description} — ` : "") +
+          `${entry.label}: ${state} ` +
           `(${manual ? "manual" : "auto"}; tap to cycle ` +
           "red, yellow, green, does-not-apply, red)",
       );
@@ -2248,6 +2252,7 @@ export default {
           checkId,
           baseState,
           label: badge.dataset.label ?? checkId,
+          description: badge.dataset.description ?? "",
           confirmed: override,
           pending: override,
           version: 0,
