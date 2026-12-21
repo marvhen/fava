@@ -1774,12 +1774,14 @@ export default {
           ".bp-check-node",
         );
         if (!childrenBox || !parent) return;
-        const states = [
+        const kids = [
           ...childrenBox.querySelectorAll(
             ":scope > .bp-check-node",
           ),
-        ].map((kid) => kid.dataset.state ?? "red");
-        const state = checkAggregate(states);
+        ];
+        const state = checkAggregate(
+          kids.map((kid) => kid.dataset.state ?? "red"),
+        );
         parent.dataset.state = state;
         const btn = parent.querySelector(
           ":scope > .bp-check-row > .bp-check-badge",
@@ -1788,10 +1790,30 @@ export default {
           paintCheckBadge(
             btn,
             state,
-            (btn.dataset.description
-              ? `${btn.dataset.description} — `
-              : "") +
+            "Marvin — " +
+              (btn.dataset.description
+                ? `${btn.dataset.description} — `
+                : "") +
               `${btn.dataset.label ?? ""}: ${state} ` +
+              "(from its children; tap to expand)",
+          );
+        }
+        const museState = checkAggregate(
+          kids.map((kid) => kid.dataset.museState ?? "red"),
+        );
+        parent.dataset.museState = museState;
+        const museBtn = parent.querySelector(
+          ":scope > .bp-check-row > .bp-check-badge-muse",
+        );
+        if (museBtn instanceof HTMLButtonElement) {
+          paintCheckBadge(
+            museBtn,
+            museState,
+            "Muse — " +
+              (museBtn.dataset.description
+                ? `${museBtn.dataset.description} — `
+                : "") +
+              `${museBtn.dataset.label ?? ""}: ${museState} ` +
               "(from its children; tap to expand)",
           );
         }
@@ -1832,7 +1854,8 @@ export default {
       paintCheckBadge(
         entry.btn,
         state,
-        (entry.description ? `${entry.description} — ` : "") +
+        "Marvin — " +
+          (entry.description ? `${entry.description} — ` : "") +
           `${entry.label}: ${state} ` +
           `(${manual ? "manual" : "auto"}; tap to cycle ` +
           "red, yellow, green, does-not-apply, red)",
@@ -2203,6 +2226,9 @@ export default {
         const toggle = node.querySelector(
           ":scope > .bp-check-row > .bp-check-toggle",
         );
+        const museBadge = node.querySelector(
+          ":scope > .bp-check-row > .bp-check-badge-muse",
+        );
         if (
           !(badge instanceof HTMLButtonElement) ||
           !(toggle instanceof HTMLButtonElement)
@@ -2234,6 +2260,9 @@ export default {
           };
           badge.addEventListener("click", flip);
           toggle.addEventListener("click", flip);
+          if (museBadge instanceof HTMLButtonElement) {
+            museBadge.addEventListener("click", flip);
+          }
           continue;
         }
         // Leaf: badge tap cycles status; row tap expands
@@ -2274,6 +2303,15 @@ export default {
           event.preventDefault();
           setExpanded(editor, editor.hidden);
         });
+        // Muse's badge is hers to change (server-side);
+        // tapping it here only expands the editor.
+        if (museBadge instanceof HTMLButtonElement) {
+          museBadge.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(editor, editor.hidden);
+          });
+        }
         const textarea = editor.querySelector(
           ".bp-check-message",
         );

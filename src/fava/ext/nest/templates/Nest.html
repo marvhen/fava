@@ -6,11 +6,16 @@
    (Marvin, 2026-12-21). Beside the badge shows only the
    check's saved message, if any -- no message, no text;
    the description shows on badge hover and in the
-   expanded editor (Marvin, 2026-12-21). #}
+   expanded editor (Marvin, 2026-12-21). Two badges with
+   the same text: first is Marvin's status (his taps cycle
+   it; his all-green means ready to apply and commit),
+   second is Muse's status (dashed outline; only Muse
+   changes it, never Marvin's) (Marvin, 2026-12-21). #}
 {% macro check_node(check) %}
-<div class="bp-check-node" data-check-id="{{ check["id"] }}" data-parent="{% if check["is_parent"] %}1{% else %}0{% endif %}" data-state="{{ check["state"] }}">
+<div class="bp-check-node" data-check-id="{{ check["id"] }}" data-parent="{% if check["is_parent"] %}1{% else %}0{% endif %}" data-state="{{ check["state"] }}" data-muse-state="{{ check["muse_state"] }}">
   <div class="bp-check-row">
-    <button type="button" class="bp-badge bp-check-badge bp-badge-{{ check["state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["state"] }}" data-base-state="{{ check["base_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["manual"] %}1{% else %}0{% endif %}" title="{% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, red){% endif %}">{{ check["name"] }}</button>
+    <button type="button" class="bp-badge bp-check-badge bp-badge-{{ check["state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["state"] }}" data-base-state="{{ check["base_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["manual"] %}1{% else %}0{% endif %}" title="Marvin — {% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, red){% endif %}">{{ check["name"] }}</button>
+    <button type="button" class="bp-badge bp-check-badge-muse bp-badge-{{ check["muse_state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["muse_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["muse_manual"] %}1{% else %}0{% endif %}" title="Muse — {% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["muse_state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["muse_manual"] %}set by Muse{% else %}auto{% endif %}){% endif %}">{{ check["name"] }}</button>
     <button type="button" class="bp-check-toggle" aria-expanded="false"><span class="bp-check-chevron">▸</span>{% if check["message"] %} <span class="bp-check-message-preview">{{ check["message"] }}</span>{% endif %}</button>
   </div>
   {% if check["is_parent"] %}
@@ -251,6 +256,8 @@
   .bp-check-node { margin: 4px 0; }
   .bp-check-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; max-width: 100%; box-sizing: border-box; }
   .bp-check-badge { flex: 0 1 auto; max-width: 100%; }
+  /* Muse's badge: same text, dashed outline. */
+  .bp-check-badge-muse { flex: 0 1 auto; max-width: 100%; outline: 1px dashed rgba(0,0,0,.55); outline-offset: -3px; }
   .bp-check-toggle { flex: 1 1 160px; min-width: 0; text-align: left; background: none; border: none; padding: 2px 0; font-size: 13px; color: #222; cursor: pointer; overflow-wrap: anywhere; }
   .bp-check-chevron { display: inline-block; width: 1em; color: #888; }
   .bp-check-message-preview { color: #222; overflow-wrap: anywhere; }

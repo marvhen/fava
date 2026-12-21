@@ -2083,6 +2083,9 @@ def _clean_check_state(raw) -> dict[str, dict[str, dict]]:
             status = entry.get("status")
             if status in _BADGE_CYCLE:
                 clean["status"] = status
+            muse_status = entry.get("muse_status")
+            if muse_status in _BADGE_CYCLE:
+                clean["muse_status"] = muse_status
             message = entry.get("message")
             if isinstance(message, str) and message.strip():
                 clean["message"] = message.strip()[
@@ -2156,9 +2159,14 @@ def stash_checks(
     linked_docs: list[dict],
 ) -> list[dict]:
     """The check tree for one stash: roots with nested
-    children, each carrying its effective state. Auto leaves
-    take their computed badge state (manual override wins);
-    manual leaves default red; parents aggregate."""
+    children, each carrying two effective states -- Marvin's
+    (``state``) and Muse's (``muse_state``). Each is set
+    only by its owner: Marvin taps his badge, Muse sets
+    hers through stash_check_set_muse_status. Auto leaves
+    default to their computed badge state (an owner's
+    override wins for that owner); manual leaves default
+    red; parents aggregate per owner. Marvin's all green
+    means the stash is ready to apply and commit."""
     definitions = stash_check_definitions()
     children = _check_children_map(definitions)
     state = _load_check_state().get(entry["name"], {})
@@ -2184,10 +2192,14 @@ def stash_checks(
             "is_parent": bool(kids),
             "message": "",
             "manual": False,
+            "muse_manual": False,
         }
         if kids:
             node["state"] = stash_check_aggregate(
                 [kid["state"] for kid in kids]
+            )
+            node["muse_state"] = stash_check_aggregate(
+                [kid["muse_state"] for kid in kids]
             )
             node["base_state"] = node["state"]
             return node
@@ -2202,6 +2214,9 @@ def stash_checks(
             node["base_state"] = "red"
         node["manual"] = override is not None
         node["state"] = override or node["base_state"]
+        muse_override = saved.get("muse_status")
+        node["muse_manual"] = muse_override is not None
+        node["muse_state"] = muse_override or node["base_state"]
         return node
 
     return [build(root, 0) for root in children.get(None, [])]
@@ -2356,12 +2371,21 @@ def _leaf_check_or_raise(check_id: str) -> dict:
 
 
 def stash_check_set_status(
-    name: str, check_id: str, status: str | None
+    name: str,
+    check_id: str,
+    status: str | None,
+    who: str = "marvin",
 ) -> dict:
-    """Set one leaf check's status for one stash
-    (red/yellow/green/na), or clear it to auto/default when
-    status is None or "auto". Auto checks mirror the
-    override to the legacy badge file."""
+    """Set one owner's status on one leaf check for one
+    stash (red/yellow/green/na), or clear it to
+    auto/default when status is None or "auto". ``who`` is
+    "marvin" (the page's badge taps) or "muse" (Muse's own
+    badge; Muse never changes Marvin's status, and the
+    page never changes Muse's). Marvin's auto-check
+    overrides mirror to the legacy badge file."""
+    if who not in ("marvin", "muse"):
+        raise BranchError(f"unknown check owner: {who}")
+    key = "status" if who == "marvin" else "muse_status"
     definition = _leaf_check_or_raise(check_id)
     if status == "auto":
         status = None
@@ -2371,13 +2395,13 @@ def stash_check_set_status(
     per_check = state.setdefault(name, {})
     entry = per_check.setdefault(check_id, {})
     if status is None:
-        entry.pop("status", None)
+        entry.pop(key, None)
     else:
-        entry["status"] = status
+        entry[key] = status
     if not entry:
         per_check.pop(check_id, None)
     _write_check_state(state)
-    if definition["auto"] in _BADGE_KEYS:
+    if who == "marvin" and definition["auto"] in _BADGE_KEYS:
         legacy = _badge_override_map()
         overrides = legacy.setdefault(name, {})
         if status is None:
@@ -2394,10 +2418,21 @@ def stash_check_set_status(
     return {
         "name": name,
         "check_id": check_id,
+        "who": who,
         "override": status,
         "manual": status is not None,
         "message": entry.get("message", ""),
     }
+
+
+def stash_check_set_muse_status(
+    name: str, check_id: str, status: str | None
+) -> dict:
+    """Set Muse's status on one leaf check for one stash.
+    This is the only status Muse changes; Marvin's badge
+    is his alone, and his all-green is what makes a stash
+    ready to apply and commit."""
+    return stash_check_set_status(name, check_id, status, who="muse")
 
 
 def stash_check_set_message(

@@ -692,13 +692,31 @@ class Nest(FavaExtensionBase):
 
     @extension_endpoint("stash-check-set-status", ["POST"])
     def stash_check_set_status(self) -> Response:
-        """POST endpoint: set one leaf check's status for one
-        stash (by name), the explicit state the page settled
-        on after debouncing taps. Touches neither the stash
-        nor its log, so queue order does not change."""
+        """POST endpoint: set Marvin's status on one leaf
+        check for one stash (by name), the explicit state
+        the page settled on after debouncing taps. Touches
+        neither the stash nor its log, so queue order does
+        not change."""
         data = request.get_json(force=True)
         try:
             result = core.stash_check_set_status(
+                str(data.get("name", "")),
+                str(data.get("check_id", "")),
+                str(data.get("status", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-check-set-muse-status", ["POST"])
+    def stash_check_set_muse_status(self) -> Response:
+        """POST endpoint: set Muse's status on one leaf
+        check for one stash (by name) -- the second badge.
+        Muse changes only her own status, never Marvin's;
+        his all-green makes a stash ready to apply/commit."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_set_muse_status(
                 str(data.get("name", "")),
                 str(data.get("check_id", "")),
                 str(data.get("status", "")) or None,
