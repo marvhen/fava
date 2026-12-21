@@ -1624,6 +1624,7 @@ def stash_badge_cycle(
     else:
         data.pop(name, None)
     _write_badge_override_map(data)
+    _sync_check_state_from_badge(name, badge, nxt)
     return {
         "name": name,
         "badge": badge,
@@ -1662,6 +1663,7 @@ def stash_badge_set(
     else:
         data.pop(name, None)
     _write_badge_override_map(data)
+    _sync_check_state_from_badge(name, badge, state)
     return {
         "name": name,
         "badge": badge,
@@ -1887,6 +1889,608 @@ def stash_badges(
         badge("payment", receipt_level),
         badge("plaid", plaid_level),
     ]
+
+
+# Stash checks (Marvin, 2026-12-21): the stash card's
+# message list is replaced by a hierarchical checklist.
+# Check DEFINITIONS are global -- one configured tree
+# (name, description, parent) applied to every stash --
+# while each stash keeps its own status and short message
+# (<= 200 characters) per leaf check, keyed by stash name
+# like the badge overrides were. The three readiness
+# badges became auto leaf checks under a "ready" parent;
+# their computed state still comes from stash_badges
+# above, and a manual status on one is the old badge
+# override (mirrored to the legacy badge file so a stale
+# page keeps working). A parent check has no status or
+# message of its own: its badge aggregates its immediate
+# children -- all n/a -> n/a (gray), all non-n/a green ->
+# green, all non-n/a red -> red, anything else (any
+# mixture, or all yellow) -> yellow. A manual leaf with
+# no status set is red (not satisfied). Definitions live
+# in ~/.branch-review/stash-checks.json (absent = the
+# defaults below, so deleting every check sticks: an
+# existing empty list is respected); per-stash state in
+# ~/.branch-review/stash-check-state.json. Neither file
+# touches the stash or its log, so queue order is stable,
+# exactly as badge taps behaved.
+CHECKS_CONFIG_PATH = (
+    Path.home() / ".branch-review" / "stash-checks.json"
+)
+CHECK_STATE_PATH = (
+    Path.home() / ".branch-review" / "stash-check-state.json"
+)
+CHECK_MESSAGE_MAX = 200
+_CHECK_DEFAULTS = [
+    {
+        "id": "ready",
+        "name": "ready",
+        "description": "Overall stash readiness",
+        "parent_id": None,
+        "auto": None,
+    },
+    {
+        "id": "bill",
+        "name": "bill/alert",
+        "description": (
+            "Green: a bill, invoice, or statement document "
+            "is present. Yellow: only an alert. Red: neither."
+        ),
+        "parent_id": "ready",
+        "auto": "bill",
+    },
+    {
+        "id": "payment",
+        "name": "receipt/payment",
+        "description": (
+            "Green: a real receipt or payment document is "
+            "present. Yellow: only an alert. Red: no document."
+        ),
+        "parent_id": "ready",
+        "auto": "payment",
+    },
+    {
+        "id": "plaid",
+        "name": "plaid",
+        "description": (
+            "Green: a posted Plaid line is on the entry. "
+            "Yellow: pending only. Red: no Plaid line."
+        ),
+        "parent_id": "ready",
+        "auto": "plaid",
+    },
+]
+_CHECK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def _clean_check_definitions(raw) -> list[dict]:
+    """Definitions from parsed JSON, keeping only well-formed
+    entries: unique ids, non-empty names, parents that exist
+    (a missing/self/cyclic parent becomes top-level rather
+    than breaking the page)."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        check_id = str(item.get("id") or "")
+        name = str(item.get("name") or "").strip()
+        if (
+            not _CHECK_ID_RE.match(check_id)
+            or check_id in seen
+            or not name
+        ):
+            continue
+        seen.add(check_id)
+        parent_id = item.get("parent_id")
+        parent_id = (
+            str(parent_id)
+            if isinstance(parent_id, str) and parent_id
+            else None
+        )
+        auto = item.get("auto")
+        out.append(
+            {
+                "id": check_id,
+                "name": name,
+                "description": str(
+                    item.get("description") or ""
+                ).strip(),
+                "parent_id": parent_id,
+                "auto": auto if auto in _BADGE_KEYS else None,
+            }
+        )
+    by_id = {d["id"]: d for d in out}
+    for definition in out:
+        parent_id = definition["parent_id"]
+        if parent_id == definition["id"] or (
+            parent_id is not None and parent_id not in by_id
+        ):
+            definition["parent_id"] = None
+    # Break cycles deterministically: walking up from a node
+    # that revisits a node detaches the starting node.
+    for definition in out:
+        chain = {definition["id"]}
+        cursor = definition["parent_id"]
+        while cursor is not None:
+            if cursor in chain:
+                definition["parent_id"] = None
+                break
+            chain.add(cursor)
+            cursor = by_id[cursor]["parent_id"]
+    return out
+
+
+def _load_check_definitions(strict: bool = False) -> list[dict]:
+    if not CHECKS_CONFIG_PATH.is_file():
+        return [dict(d) for d in _CHECK_DEFAULTS]
+    try:
+        data = json.loads(
+            CHECKS_CONFIG_PATH.read_text(errors="replace")
+        )
+    except (OSError, ValueError) as err:
+        if strict:
+            raise BranchError(
+                f"check config is unreadable: {CHECKS_CONFIG_PATH}"
+            ) from err
+        return [dict(d) for d in _CHECK_DEFAULTS]
+    raw = data.get("checks") if isinstance(data, dict) else data
+    return _clean_check_definitions(raw)
+
+
+def stash_check_definitions() -> list[dict]:
+    """The configured check tree, flat, in display order
+    (siblings keep list order)."""
+    return _load_check_definitions()
+
+
+def _check_children_map(
+    definitions: list[dict],
+) -> dict[str | None, list[dict]]:
+    children: dict[str | None, list[dict]] = {}
+    for definition in definitions:
+        children.setdefault(definition["parent_id"], []).append(
+            definition
+        )
+    return children
+
+
+def _clean_check_state(raw) -> dict[str, dict[str, dict]]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, dict]] = {}
+    for name, per_check in raw.items():
+        if not isinstance(name, str) or not isinstance(
+            per_check, dict
+        ):
+            continue
+        kept: dict[str, dict] = {}
+        for check_id, entry in per_check.items():
+            if not isinstance(check_id, str) or not isinstance(
+                entry, dict
+            ):
+                continue
+            clean: dict = {}
+            status = entry.get("status")
+            if status in _BADGE_CYCLE:
+                clean["status"] = status
+            message = entry.get("message")
+            if isinstance(message, str) and message.strip():
+                clean["message"] = message.strip()[
+                    :CHECK_MESSAGE_MAX
+                ]
+            if clean:
+                kept[check_id] = clean
+        if kept:
+            out[name] = kept
+    return out
+
+
+def _load_check_state(strict: bool = False) -> dict:
+    """Per-stash check state, with legacy badge overrides
+    folded in for auto checks that have no state entry yet
+    (the migration path from the badge file)."""
+    data: dict = {}
+    if CHECK_STATE_PATH.is_file():
+        try:
+            data = _clean_check_state(
+                json.loads(
+                    CHECK_STATE_PATH.read_text(errors="replace")
+                )
+            )
+        except (OSError, ValueError) as err:
+            if strict:
+                raise BranchError(
+                    f"check state is unreadable: {CHECK_STATE_PATH}"
+                ) from err
+            data = {}
+    for name, overrides in _badge_override_map().items():
+        per_check = data.setdefault(name, {})
+        for badge, state in overrides.items():
+            per_check.setdefault(badge, {"status": state})
+    return {
+        name: per_check
+        for name, per_check in data.items()
+        if per_check
+    }
+
+
+def _write_check_state(data: dict) -> None:
+    _write_json_atomic(
+        CHECK_STATE_PATH,
+        {
+            name: per_check
+            for name, per_check in data.items()
+            if per_check
+        },
+    )
+
+
+def stash_check_aggregate(states: list[str]) -> str:
+    """A parent check's status from its immediate children:
+    all n/a -> na; all non-n/a green -> green; all non-n/a
+    red -> red; any other mixture (or all yellow) -> yellow."""
+    live = [s for s in states if s != "na"]
+    if not live:
+        return "na"
+    if all(s == "green" for s in live):
+        return "green"
+    if all(s == "red" for s in live):
+        return "red"
+    return "yellow"
+
+
+def stash_checks(
+    repo: Path,
+    entry: dict,
+    files: list[dict],
+    linked_docs: list[dict],
+) -> list[dict]:
+    """The check tree for one stash: roots with nested
+    children, each carrying its effective state. Auto leaves
+    take their computed badge state (manual override wins);
+    manual leaves default red; parents aggregate."""
+    definitions = stash_check_definitions()
+    children = _check_children_map(definitions)
+    state = _load_check_state().get(entry["name"], {})
+    auto_badges = {
+        badge["key"]: badge
+        for badge in stash_badges(repo, entry, files, linked_docs)
+    }
+
+    def build(definition: dict, depth: int) -> dict:
+        kids = [
+            build(child, depth + 1)
+            for child in children.get(definition["id"], [])
+        ]
+        saved = state.get(definition["id"], {})
+        node = {
+            "id": definition["id"],
+            "name": definition["name"],
+            "description": definition["description"],
+            "parent_id": definition["parent_id"],
+            "auto": definition["auto"],
+            "depth": depth,
+            "children": kids,
+            "is_parent": bool(kids),
+            "message": "",
+            "manual": False,
+        }
+        if kids:
+            node["state"] = stash_check_aggregate(
+                [kid["state"] for kid in kids]
+            )
+            node["base_state"] = node["state"]
+            return node
+        node["message"] = saved.get("message", "")
+        override = saved.get("status")
+        if definition["auto"] in auto_badges:
+            badge = auto_badges[definition["auto"]]
+            node["base_state"] = badge["base_state"]
+            if override is None and badge["manual"]:
+                override = badge["state"]
+        else:
+            node["base_state"] = "red"
+        node["manual"] = override is not None
+        node["state"] = override or node["base_state"]
+        return node
+
+    return [build(root, 0) for root in children.get(None, [])]
+
+
+def _check_definition_or_raise(
+    definitions: list[dict], check_id: str
+) -> dict:
+    for definition in definitions:
+        if definition["id"] == check_id:
+            return definition
+    raise BranchError(f"unknown check: {check_id}")
+
+
+def _validate_check_fields(
+    definitions: list[dict],
+    name: str,
+    description: str,
+    parent_id: str | None,
+    exclude_id: str | None = None,
+) -> tuple[str, str, str | None]:
+    name = name.strip()
+    description = description.strip()
+    if not name:
+        raise BranchError("a check name is required")
+    if len(name) > 80:
+        raise BranchError("check name is over 80 characters")
+    if len(description) > 500:
+        raise BranchError(
+            "check description is over 500 characters"
+        )
+    parent_id = parent_id or None
+    if parent_id is not None:
+        _check_definition_or_raise(definitions, parent_id)
+        if parent_id == exclude_id:
+            raise BranchError("a check cannot be its own parent")
+        # The new parent must not sit under the check itself.
+        by_id = {d["id"]: d for d in definitions}
+        cursor: str | None = parent_id
+        while cursor is not None:
+            if cursor == exclude_id:
+                raise BranchError(
+                    "a check cannot move under its own child"
+                )
+            cursor = by_id[cursor]["parent_id"]
+    return name, description, parent_id
+
+
+def _new_check_id(definitions: list[dict], name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    base = base[:48].strip("-") or "check"
+    taken = {d["id"] for d in definitions}
+    candidate = base
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+def stash_check_add(
+    name: str, description: str, parent_id: str | None
+) -> dict:
+    definitions = _load_check_definitions(strict=True)
+    name, description, parent_id = _validate_check_fields(
+        definitions, name, description, parent_id
+    )
+    definition = {
+        "id": _new_check_id(definitions, name),
+        "name": name,
+        "description": description,
+        "parent_id": parent_id,
+        "auto": None,
+    }
+    definitions.append(definition)
+    _write_json_atomic(
+        CHECKS_CONFIG_PATH, {"checks": definitions}
+    )
+    return {"check": definition, "checks": definitions}
+
+
+def stash_check_edit(
+    check_id: str,
+    name: str,
+    description: str,
+    parent_id: str | None,
+) -> dict:
+    definitions = _load_check_definitions(strict=True)
+    definition = _check_definition_or_raise(definitions, check_id)
+    name, description, parent_id = _validate_check_fields(
+        definitions, name, description, parent_id, check_id
+    )
+    definition["name"] = name
+    definition["description"] = description
+    definition["parent_id"] = parent_id
+    _write_json_atomic(
+        CHECKS_CONFIG_PATH, {"checks": definitions}
+    )
+    return {"check": definition, "checks": definitions}
+
+
+def stash_check_delete(check_id: str) -> dict:
+    """Delete one check definition. Its children move up to
+    its parent (their state and messages survive); the
+    deleted check's per-stash state goes with it."""
+    definitions = _load_check_definitions(strict=True)
+    definition = _check_definition_or_raise(definitions, check_id)
+    for child in definitions:
+        if child["parent_id"] == check_id:
+            child["parent_id"] = definition["parent_id"]
+    definitions = [
+        d for d in definitions if d["id"] != check_id
+    ]
+    _write_json_atomic(
+        CHECKS_CONFIG_PATH, {"checks": definitions}
+    )
+    state = _load_check_state(strict=True)
+    changed = False
+    for per_check in state.values():
+        if per_check.pop(check_id, None) is not None:
+            changed = True
+    if changed:
+        _write_check_state(state)
+    if definition["auto"] in _BADGE_KEYS:
+        legacy = _badge_override_map()
+        legacy_changed = False
+        for overrides in legacy.values():
+            if (
+                overrides.pop(definition["auto"], None)
+                is not None
+            ):
+                legacy_changed = True
+        if legacy_changed:
+            _write_badge_override_map(
+                {
+                    name: overrides
+                    for name, overrides in legacy.items()
+                    if overrides
+                }
+            )
+    return {"deleted": check_id, "checks": definitions}
+
+
+def _leaf_check_or_raise(check_id: str) -> dict:
+    definitions = _load_check_definitions(strict=True)
+    definition = _check_definition_or_raise(definitions, check_id)
+    if any(d["parent_id"] == check_id for d in definitions):
+        raise BranchError(
+            "a parent check's status comes from its children"
+        )
+    return definition
+
+
+def stash_check_set_status(
+    name: str, check_id: str, status: str | None
+) -> dict:
+    """Set one leaf check's status for one stash
+    (red/yellow/green/na), or clear it to auto/default when
+    status is None or "auto". Auto checks mirror the
+    override to the legacy badge file."""
+    definition = _leaf_check_or_raise(check_id)
+    if status == "auto":
+        status = None
+    if status is not None and status not in _BADGE_CYCLE:
+        raise BranchError(f"unknown check status: {status}")
+    state = _load_check_state(strict=True)
+    per_check = state.setdefault(name, {})
+    entry = per_check.setdefault(check_id, {})
+    if status is None:
+        entry.pop("status", None)
+    else:
+        entry["status"] = status
+    if not entry:
+        per_check.pop(check_id, None)
+    _write_check_state(state)
+    if definition["auto"] in _BADGE_KEYS:
+        legacy = _badge_override_map()
+        overrides = legacy.setdefault(name, {})
+        if status is None:
+            overrides.pop(definition["auto"], None)
+        else:
+            overrides[definition["auto"]] = status
+        _write_badge_override_map(
+            {
+                stash: kept
+                for stash, kept in legacy.items()
+                if kept
+            }
+        )
+    return {
+        "name": name,
+        "check_id": check_id,
+        "override": status,
+        "manual": status is not None,
+        "message": entry.get("message", ""),
+    }
+
+
+def stash_check_set_message(
+    name: str, check_id: str, message: str
+) -> dict:
+    """Store one leaf check's short message for one stash
+    (at most 200 characters; blank clears it)."""
+    _leaf_check_or_raise(check_id)
+    message = message.strip()
+    if len(message) > CHECK_MESSAGE_MAX:
+        raise BranchError(
+            f"check message is over {CHECK_MESSAGE_MAX} characters"
+        )
+    state = _load_check_state(strict=True)
+    per_check = state.setdefault(name, {})
+    entry = per_check.setdefault(check_id, {})
+    if message:
+        entry["message"] = message
+    else:
+        entry.pop("message", None)
+    if not entry:
+        per_check.pop(check_id, None)
+    _write_check_state(state)
+    return {
+        "name": name,
+        "check_id": check_id,
+        "message": message,
+        "override": entry.get("status"),
+        "manual": entry.get("status") is not None,
+    }
+
+
+def _sync_check_state_from_badge(
+    name: str, badge: str, status: str | None
+) -> None:
+    """Keep check state in step when a stale page sets a
+    badge through the old endpoint. Best-effort: the legacy
+    file already holds the value and _load_check_state
+    folds it in on read."""
+    try:
+        state = _load_check_state(strict=True)
+        per_check = state.setdefault(name, {})
+        entry = per_check.setdefault(badge, {})
+        if status is None:
+            entry.pop("status", None)
+        else:
+            entry["status"] = status
+        if not entry:
+            per_check.pop(badge, None)
+        _write_check_state(state)
+    except (BranchError, OSError):
+        pass
+
+
+def stash_checks_rename(old_name: str, new_name: str) -> None:
+    if old_name == new_name:
+        return
+    try:
+        state = _load_check_state(strict=True)
+    except BranchError:
+        return
+    if old_name not in state:
+        return
+    moved = state.pop(old_name)
+    existing = state.setdefault(new_name, {})
+    for check_id, entry in moved.items():
+        # The moved entry wins field by field: the load above
+        # may have seeded the new name from the legacy badge
+        # file (renamed just before this runs), and that
+        # status-only seed must not shadow the message.
+        existing[check_id] = {**existing.get(check_id, {}), **entry}
+    try:
+        _write_check_state(state)
+    except OSError:
+        pass
+
+
+def stash_checks_delete(name: str) -> None:
+    """A committed/dropped stash's check state (and legacy
+    badge overrides) go with it, so a later stash reusing
+    the name starts clean."""
+    try:
+        state = _load_check_state(strict=True)
+        if state.pop(name, None) is not None:
+            _write_check_state(state)
+    except (BranchError, OSError):
+        pass
+    legacy = _badge_override_map()
+    if legacy.pop(name, None) is not None:
+        try:
+            _write_badge_override_map(legacy)
+        except OSError:
+            pass
 
 
 def committed_file_bytes(repo: Path, path: str) -> bytes:
@@ -2280,8 +2884,10 @@ def stash_apply_commit(repo: Path, commit: str) -> dict:
             "were put back into the stash"
         ) from err
     # The stash is committed; its message log has served
-    # its purpose (Marvin, 2026-12-12).
+    # its purpose (Marvin, 2026-12-12), and its check
+    # state goes with it (Marvin, 2026-12-21).
     stash_log_delete(repo, name)
+    stash_checks_delete(name)
     return {"name": name, **result}
 
 
@@ -2293,6 +2899,7 @@ def stash_drop(repo: Path, commit: str) -> dict:
     selector, name = _selector_for_hash(repo, commit)
     _git(repo, "stash", "drop", selector)
     stash_log_delete(repo, name)
+    stash_checks_delete(name)
     return {"dropped": name}
 
 
@@ -4101,6 +4708,7 @@ def stash_rename(repo: Path, commit: str, new_name: str) -> dict:
     new_commit = _replace_stash(repo, commit, message=message)
     stash_log_rename(repo, entry["name"], new_name)
     stash_badge_na_rename(entry["name"], new_name)
+    stash_checks_rename(entry["name"], new_name)
     return {"name": new_name, "hash": new_commit}
 
 
@@ -5979,7 +6587,14 @@ def send_context_message(
         raise BranchError("message is too long")
     raw = context or {}
     clean: dict = {}
-    for key in ("source", "book", "page_url", "stash_name"):
+    for key in (
+        "source",
+        "book",
+        "page_url",
+        "stash_name",
+        "check_id",
+        "check_name",
+    ):
         if raw.get(key):
             clean[key] = str(raw[key])[:2000]
     paths = [str(x) for x in raw.get("paths") or [] if str(x)]

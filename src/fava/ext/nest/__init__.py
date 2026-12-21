@@ -79,16 +79,22 @@ class Nest(FavaExtensionBase):
             entry["links"] = core.stash_links_for(
                 entry["name"], links
             )
-            entry["badges"] = core.stash_badges(
+            # The hierarchical checklist that replaced the
+            # message list and heading badges (Marvin,
+            # 2026-12-21).
+            entry["checks"] = core.stash_checks(
                 repo, entry, entry["files"], entry["linked_docs"]
             )
-            # Every stash shows at least its creation
-            # message; rendering backfills it if missing.
+            # The message log itself stays (Send to Muse
+            # writes it, queue order reads it); it is just
+            # no longer displayed. Rendering backfills the
+            # creation entry if missing.
             entry["log"] = core.stash_log_for_stash(repo, entry)
         # Revolving-door queue: oldest activity on top, any
         # change (message, result, rebuild) to the bottom.
         stashes = core.sort_stashes_queue(repo, stashes)
         return {
+            "check_definitions": core.stash_check_definitions(),
             "stashes": stashes,
             "stash_links": links,
             "current": core.current_branch(repo),
@@ -627,6 +633,90 @@ class Nest(FavaExtensionBase):
                 str(data.get("name", "")),
                 str(data.get("badge", "")),
                 str(data.get("state", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint
+    def stash_checks_config(self) -> Response:
+        """GET endpoint: the configured check definitions
+        (the global tree every stash's checklist uses)."""
+        return jsonify(
+            {"ok": True, "checks": core.stash_check_definitions()}
+        )
+
+    @extension_endpoint("stash-check-add", ["POST"])
+    def stash_check_add(self) -> Response:
+        """POST endpoint: add one check definition (name,
+        description, parent; parent blank = top level)."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_add(
+                str(data.get("name", "")),
+                str(data.get("description", "")),
+                str(data.get("parent_id", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-check-edit", ["POST"])
+    def stash_check_edit(self) -> Response:
+        """POST endpoint: edit one check definition's name,
+        description, or parent."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_edit(
+                str(data.get("check_id", "")),
+                str(data.get("name", "")),
+                str(data.get("description", "")),
+                str(data.get("parent_id", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-check-delete", ["POST"])
+    def stash_check_delete(self) -> Response:
+        """POST endpoint: delete one check definition; its
+        children move up to its parent."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_delete(
+                str(data.get("check_id", ""))
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-check-set-status", ["POST"])
+    def stash_check_set_status(self) -> Response:
+        """POST endpoint: set one leaf check's status for one
+        stash (by name), the explicit state the page settled
+        on after debouncing taps. Touches neither the stash
+        nor its log, so queue order does not change."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_set_status(
+                str(data.get("name", "")),
+                str(data.get("check_id", "")),
+                str(data.get("status", "")) or None,
+            )
+        except core.BranchError as err:
+            return jsonify({"ok": False, "error": str(err)})
+        return jsonify({"ok": True, **result})
+
+    @extension_endpoint("stash-check-set-message", ["POST"])
+    def stash_check_set_message(self) -> Response:
+        """POST endpoint: store one leaf check's short message
+        (<= 200 characters) for one stash (by name)."""
+        data = request.get_json(force=True)
+        try:
+            result = core.stash_check_set_message(
+                str(data.get("name", "")),
+                str(data.get("check_id", "")),
+                str(data.get("message", "")),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
