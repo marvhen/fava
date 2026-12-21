@@ -2380,7 +2380,12 @@ export default {
           saveBtn.disabled = true;
           saveMessage().then((ok) => {
             saveBtn.disabled = false;
-            if (ok) say("Check message saved");
+            if (ok) {
+              say("Check message saved");
+              // Collapse on success (Marvin, 2026-12-21);
+              // a failed save stays open with text kept.
+              setExpanded(editor, false);
+            }
           });
         });
         sendBtn.addEventListener("click", () => {
@@ -2426,6 +2431,7 @@ export default {
               if (!res) return;
               if (res.ok) {
                 say("Sent to Muse");
+                setExpanded(editor, false);
                 reloadStashOrder().catch(() => {
                   say(
                     "Sent to Muse — the stash list did " +
