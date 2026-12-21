@@ -6580,9 +6580,12 @@ def send_context_message(
     every context field is data describing where he was.
     Unlike a decipher submission this needs no branch and no
     file: it works standing on main, from any stash or card.
+
+    Sent from a stash check leaf, the message may be empty
+    (Marvin, 2026-12-21): the check itself is the
+    instruction, so a default message naming the stash,
+    check path/label, and status is synthesized below.
     """
-    if not message.strip():
-        raise BranchError("a message is required")
     if len(message) > 20000:
         raise BranchError("message is too long")
     raw = context or {}
@@ -6594,6 +6597,8 @@ def send_context_message(
         "stash_name",
         "check_id",
         "check_name",
+        "check_path",
+        "check_status",
     ):
         if raw.get(key):
             clean[key] = str(raw[key])[:2000]
@@ -6624,6 +6629,21 @@ def send_context_message(
                 break
     if raw.get("entry_text") and "entry_text" not in clean:
         clean["entry_text"] = str(raw["entry_text"])[:20000]
+    if not message.strip():
+        # Empty is allowed only from a stash check leaf:
+        # which check, on which stash, at what status is
+        # sufficient instruction to investigate and fix it.
+        if clean.get("source") != "stash-check" or not (
+            clean.get("check_name") or clean.get("check_path")
+        ):
+            raise BranchError("a message is required")
+        label = clean.get("check_path") or clean["check_name"]
+        status = clean.get("check_status") or "unknown"
+        stash_name = clean.get("stash_name") or "this stash"
+        message = (
+            f"Investigate and fix check '{label}' "
+            f"(status {status}) on stash '{stash_name}'."
+        )
     import hashlib
     from datetime import datetime
 

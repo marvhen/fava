@@ -2341,10 +2341,25 @@ export default {
           });
         });
         sendBtn.addEventListener("click", () => {
-          if (!textarea.value.trim()) {
-            say("Type a message first.", true);
-            return;
+          // No typed message required (Marvin, 2026-12-21):
+          // the check sent on -- stash, check path/label,
+          // status -- is sufficient instruction, and the
+          // server synthesizes the default message.
+          const labels = [];
+          for (
+            let n = node;
+            n;
+            n = n.parentElement?.closest(".bp-check-node")
+          ) {
+            const b = n.querySelector(
+              ":scope > .bp-check-row > .bp-check-badge",
+            );
+            if (b instanceof HTMLButtonElement) {
+              labels.unshift(b.dataset.label ?? "");
+            }
           }
+          const checkPath = labels.filter(Boolean).join(" / ");
+          const checkStatus = node.dataset.state ?? "unknown";
           sendBtn.disabled = true;
           saveMessage()
             .then((ok) => {
@@ -2357,6 +2372,8 @@ export default {
                   stash_name: stashName,
                   check_id: checkId,
                   check_name: entry.label,
+                  check_path: checkPath,
+                  check_status: checkStatus,
                   page_url: window.location.href,
                 },
               });
