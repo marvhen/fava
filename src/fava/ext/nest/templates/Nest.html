@@ -25,7 +25,7 @@
   {% else %}
   <div class="bp-check-editor" hidden>
     {% if check["description"] %}<div class="bp-check-editor-desc">{{ check["description"] }}</div>{% endif %}
-    <textarea class="bp-check-message" rows="2" maxlength="200" placeholder="Short message for this check, optional (200 characters max)">{{ check["message"] }}</textarea>
+    <textarea class="bp-check-message" rows="2" maxlength="236" placeholder="Short message for this check, optional (200 characters max)">{{ check["message"] }}</textarea>
     <div class="bp-check-editor-row">
       <button type="button" class="bp-doc-op bp-check-message-save">Save message</button>
       <button type="button" class="bp-doc-op bp-check-message-send">Send to Muse</button>

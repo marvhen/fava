@@ -1738,6 +1738,25 @@ export default {
     // only the final explicit state, pagehide flush.
     const CHECK_CYCLE = ["red", "yellow", "green", "na"];
     const CHECK_DEBOUNCE_MS = 700;
+    // Saved check messages carry a trailing date/time
+    // stamp (Marvin, 2026-12-23; appended server-side).
+    // The typed text is the message without that stamp:
+    // it is what the 200 cap counts and what Send to
+    // Muse sends, so an empty send still reaches the
+    // server empty and gets its synthesized instruction.
+    const stripCheckStamp = (text) => {
+      let out = text.trim();
+      for (;;) {
+        const stripped = out
+          .replace(
+            /(?:^|\s)(?:Sent to Muse )?\d{4}-\d{2}-\d{2} \d{2}:\d{2} [A-Z]{2,5}$/,
+            "",
+          )
+          .trim();
+        if (stripped === out) return out;
+        out = stripped;
+      }
+    };
     const checkNext = (override, baseState) => {
       const current = override ?? baseState;
       const idx = CHECK_CYCLE.indexOf(current);
@@ -2331,17 +2350,23 @@ export default {
         ) {
           continue;
         }
-        textarea.addEventListener("input", () => {
+        const showCount = () => {
           if (count) {
-            count.textContent = `${textarea.value.length}/200`;
+            count.textContent =
+              `${stripCheckStamp(textarea.value).length}/200`;
           }
-        });
-        const saveMessage = () =>
+        };
+        textarea.addEventListener("input", showCount);
+        showCount();
+        // stamp: "save" appends the date/time, "sent"
+        // appends "Sent to Muse <date/time>" (server-side).
+        const saveMessage = (stamp) =>
           ctx.api
             .post("stash-check-set-message", {
               name: stashName,
               check_id: checkId,
               message: textarea.value,
+              stamp,
             })
             .then((res) => {
               if (!res.ok) {
@@ -2352,10 +2377,7 @@ export default {
                 return false;
               }
               textarea.value = res.message ?? "";
-              if (count) {
-                count.textContent =
-                  `${textarea.value.length}/200`;
-              }
+              showCount();
               let preview = toggle.querySelector(
                 ".bp-check-message-preview",
               );
@@ -2378,7 +2400,7 @@ export default {
             });
         saveBtn.addEventListener("click", () => {
           saveBtn.disabled = true;
-          saveMessage().then((ok) => {
+          saveMessage("save").then((ok) => {
             saveBtn.disabled = false;
             if (ok) {
               say("Check message saved");
@@ -2408,12 +2430,16 @@ export default {
           }
           const checkPath = labels.filter(Boolean).join(" / ");
           const checkStatus = node.dataset.state ?? "unknown";
+          // Capture the typed text before saving stamps it:
+          // Muse gets Marvin's words (or empty, for the
+          // synthesized instruction), never the stamp.
+          const typed = stripCheckStamp(textarea.value);
           sendBtn.disabled = true;
-          saveMessage()
+          saveMessage("sent")
             .then((ok) => {
               if (!ok) return null;
               return ctx.api.post("send-to-Muse", {
-                message: textarea.value,
+                message: typed,
                 context: {
                   source: "stash-check",
                   stash: stashHash,

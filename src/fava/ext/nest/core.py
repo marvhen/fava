@@ -1921,6 +1921,34 @@ CHECK_STATE_PATH = (
     Path.home() / ".branch-review" / "stash-check-state.json"
 )
 CHECK_MESSAGE_MAX = 200
+# A check message saved from the page carries a trailing
+# date/time stamp (Marvin, 2026-12-23), in the stash log's
+# format ("2026-12-23 04:46 EST", America/New_York):
+# "Save message" appends just the stamp, "Send to Muse"
+# appends "Sent to Muse <stamp>". The 200 cap applies to
+# the typed text; the stamp rides on top of it, so a stored
+# message may run this much longer.
+CHECK_MESSAGE_STAMP_MAX = len(
+    " Sent to Muse 2026-12-23 04:46 EST"
+)
+_CHECK_MESSAGE_STAMP_RE = re.compile(
+    r"(?:^|\s)(?:Sent to Muse )?"
+    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [A-Z]{2,5}$"
+)
+
+
+def _strip_check_message_stamp(message: str) -> str:
+    """A check message without its trailing stamp(s), so
+    re-saving a stamped message refreshes the stamp instead
+    of stacking another one."""
+    message = message.strip()
+    while True:
+        stripped = _CHECK_MESSAGE_STAMP_RE.sub(
+            "", message
+        ).strip()
+        if stripped == message:
+            return message
+        message = stripped
 _CHECK_DEFAULTS = [
     {
         "id": "ready",
@@ -2089,7 +2117,8 @@ def _clean_check_state(raw) -> dict[str, dict[str, dict]]:
             message = entry.get("message")
             if isinstance(message, str) and message.strip():
                 clean["message"] = message.strip()[
-                    :CHECK_MESSAGE_MAX
+                    : CHECK_MESSAGE_MAX
+                    + CHECK_MESSAGE_STAMP_MAX
                 ]
             if clean:
                 kept[check_id] = clean
@@ -2436,16 +2465,39 @@ def stash_check_set_muse_status(
 
 
 def stash_check_set_message(
-    name: str, check_id: str, message: str
+    name: str,
+    check_id: str,
+    message: str,
+    stamp: str | None = None,
 ) -> dict:
     """Store one leaf check's short message for one stash
-    (at most 200 characters; blank clears it)."""
+    (at most 200 typed characters; blank clears it).
+
+    ``stamp`` is "save" or "sent" when the page's Save
+    message / Send to Muse button saved it (Marvin,
+    2026-12-23): a date/time stamp in stash-log format is
+    appended -- "Sent to Muse <stamp>" for a send, just
+    "<stamp>" for a save -- replacing any stamp already on
+    the message, so re-saving never stacks stamps. An
+    empty send stores just "Sent to Muse <stamp>", so the
+    check shows when it was sent; an empty save still
+    clears. No stamp (programmatic callers, e.g. Muse
+    setting her own message) stores the text as given."""
     _leaf_check_or_raise(check_id)
+    if stamp not in (None, "save", "sent"):
+        raise BranchError(f"unknown check message stamp: {stamp}")
     message = message.strip()
+    if stamp is not None:
+        message = _strip_check_message_stamp(message)
     if len(message) > CHECK_MESSAGE_MAX:
         raise BranchError(
             f"check message is over {CHECK_MESSAGE_MAX} characters"
         )
+    if stamp == "sent":
+        sent = f"Sent to Muse {_stash_log_stamp()}"
+        message = f"{message} {sent}" if message else sent
+    elif stamp == "save" and message:
+        message = f"{message} {_stash_log_stamp()}"
     state = _load_check_state(strict=True)
     per_check = state.setdefault(name, {})
     entry = per_check.setdefault(check_id, {})

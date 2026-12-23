@@ -735,6 +735,7 @@ class Nest(FavaExtensionBase):
                 str(data.get("name", "")),
                 str(data.get("check_id", "")),
                 str(data.get("message", "")),
+                stamp=str(data.get("stamp", "")) or None,
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
