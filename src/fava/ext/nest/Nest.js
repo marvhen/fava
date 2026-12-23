@@ -1741,8 +1741,13 @@ export default {
     // Parent badges aggregate their immediate children
     // (all n/a -> gray, all non-n/a green -> green, all
     // non-n/a red -> red, any other mixture -> yellow) and
-    // clicking a parent badge or row expands those
-    // children. A leaf badge tap cycles its status red ->
+    // clicking a parent badge or row expands it
+    // recursively: every descendant parent whose Marvin
+    // aggregate is not green expands too, so one tap on
+    // "ready" shows every not-green check; green
+    // descendant parents stay collapsed (Marvin,
+    // 2026-12-23). Clicking an expanded parent collapses
+    // it. A leaf badge tap cycles its status red ->
     // yellow -> green -> does-not-apply (gray) -> red,
     // entered at the auto color so green always follows
     // yellow; once tapped it stays manual. Clicking a leaf
@@ -2308,10 +2313,44 @@ export default {
             ":scope > .bp-check-children",
           );
           if (!childrenBox) continue;
+          // Expanding a parent expands, recursively, every
+          // descendant parent that is not green on Marvin's
+          // aggregate (gray n/a counts as not green), so
+          // all not-green checks show in one tap; a green
+          // descendant parent stays collapsed and stops the
+          // recursion under it (Marvin, 2026-12-23).
+          const expandNotGreen = (box) => {
+            for (const kid of box.querySelectorAll(
+              ":scope > .bp-check-node",
+            )) {
+              if (
+                kid.dataset.parent !== "1" ||
+                kid.dataset.state === "green"
+              ) {
+                continue;
+              }
+              const kidBox = kid.querySelector(
+                ":scope > .bp-check-children",
+              );
+              const kidToggle = kid.querySelector(
+                ":scope > .bp-check-row > .bp-check-toggle",
+              );
+              if (!kidBox || !kidToggle) continue;
+              kidBox.hidden = false;
+              kidToggle.setAttribute("aria-expanded", "true");
+              const kidChevron = kidToggle.querySelector(
+                ".bp-check-chevron",
+              );
+              if (kidChevron) kidChevron.textContent = "▾";
+              expandNotGreen(kidBox);
+            }
+          };
           const flip = (event) => {
             event.preventDefault();
             event.stopPropagation();
-            setExpanded(childrenBox, childrenBox.hidden);
+            const opening = childrenBox.hidden;
+            setExpanded(childrenBox, opening);
+            if (opening) expandNotGreen(childrenBox);
           };
           badge.addEventListener("click", flip);
           toggle.addEventListener("click", flip);
