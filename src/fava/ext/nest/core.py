@@ -38,7 +38,13 @@ The rules:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import functools
 import json
+import os
+import tempfile
+import threading
 import re
 import subprocess
 import sys
@@ -1553,6 +1559,73 @@ def stash_linked_docs(
 BADGE_NA_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
+
+# The check/badge JSON files are read-modify-written by
+# several processes at once (fava serving Marvin's taps,
+# Muse's CLI workers setting her badges/messages). Two
+# writers sharing one ".tmp" name interleaved into a
+# shorter document plus the tail of a longer one --
+# "check state is unreadable" (2026-12-23). So: one
+# cross-process lock around every read-modify-write of
+# these files, and a private temp file per write.
+_check_lock_local = threading.local()
+
+
+@contextlib.contextmanager
+def _check_files_lock():
+    depth = getattr(_check_lock_local, "depth", 0)
+    if depth:
+        _check_lock_local.depth = depth + 1
+        try:
+            yield
+        finally:
+            _check_lock_local.depth = depth
+        return
+    lock_path = (
+        Path.home() / ".branch-review" / "stash-checks.lock"
+    )
+    # Tests repoint the state path; lock beside it so a
+    # test never contends with the live files.
+    lock_path = CHECK_STATE_PATH.with_name(
+        "stash-checks.lock"
+    ) if "CHECK_STATE_PATH" in globals() else lock_path
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        _check_lock_local.depth = 1
+        try:
+            yield
+        finally:
+            _check_lock_local.depth = 0
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _check_files_lock():
+            return fn(*args, **kwargs)
+    return wrapper
+
+
+def _write_json_atomic(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent,
+        prefix=path.name + ".",
+        suffix=".tmp",
+    )
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(data, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
 _BADGE_KEYS = ("bill", "payment", "plaid")
 # Display labels (Marvin, 2026-12-19): the bill badge
 # reads bill/alert and the payment badge reads
@@ -1617,12 +1690,10 @@ def _badge_override_map() -> dict[str, dict[str, str]]:
 def _write_badge_override_map(
     data: dict[str, dict[str, str]],
 ) -> None:
-    BADGE_NA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = BADGE_NA_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    tmp.replace(BADGE_NA_PATH)
+    _write_json_atomic(BADGE_NA_PATH, data)
 
 
+@_locked
 def stash_badge_cycle(
     name: str,
     badge: str,
@@ -1675,6 +1746,7 @@ def stash_badge_cycle(
     }
 
 
+@_locked
 def stash_badge_set(
     name: str,
     badge: str,
@@ -1727,6 +1799,7 @@ def stash_badge_set(
     }
 
 
+@_locked
 def stash_badge_na_rename(old_name: str, new_name: str) -> None:
     data = _badge_override_map()
     if old_name in data and old_name != new_name:
@@ -2048,13 +2121,6 @@ _CHECK_DEFAULTS = [
 _CHECK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
-def _write_json_atomic(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n")
-    tmp.replace(path)
-
-
 def _clean_check_definitions(raw) -> list[dict]:
     """Definitions from parsed JSON, keeping only well-formed
     entries: unique ids, non-empty names, parents that exist
@@ -2191,11 +2257,20 @@ def _load_check_state(strict: bool = False) -> dict:
     data: dict = {}
     if CHECK_STATE_PATH.is_file():
         try:
-            data = _clean_check_state(
-                json.loads(
-                    CHECK_STATE_PATH.read_text(errors="replace")
-                )
+            text = CHECK_STATE_PATH.read_text(
+                errors="replace"
             )
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                # Salvage a complete first document with
+                # trailing garbage (the 2026-12-23 shared-
+                # tmp corruption) instead of blanking the
+                # page; the next write rewrites it clean.
+                parsed, _ = json.JSONDecoder().raw_decode(
+                    text
+                )
+            data = _clean_check_state(parsed)
         except (OSError, ValueError) as err:
             if strict:
                 raise BranchError(
@@ -2363,6 +2438,7 @@ def _new_check_id(definitions: list[dict], name: str) -> str:
     return candidate
 
 
+@_locked
 def stash_check_add(
     name: str, description: str, parent_id: str | None
 ) -> dict:
@@ -2384,6 +2460,7 @@ def stash_check_add(
     return {"check": definition, "checks": definitions}
 
 
+@_locked
 def stash_check_edit(
     check_id: str,
     name: str,
@@ -2404,6 +2481,7 @@ def stash_check_edit(
     return {"check": definition, "checks": definitions}
 
 
+@_locked
 def stash_check_delete(check_id: str) -> dict:
     """Delete one check definition. Its children move up to
     its parent (their state and messages survive); the
@@ -2456,6 +2534,7 @@ def _leaf_check_or_raise(check_id: str) -> dict:
     return definition
 
 
+@_locked
 def stash_check_set_status(
     name: str,
     check_id: str,
@@ -2534,6 +2613,7 @@ def stash_check_set_muse_status(
     return stash_check_set_status(name, check_id, status, who="muse")
 
 
+@_locked
 def stash_check_set_message(
     name: str,
     check_id: str,
@@ -2603,6 +2683,7 @@ def stash_check_set_message(
     }
 
 
+@_locked
 def _sync_check_state_from_badge(
     name: str, badge: str, status: str | None
 ) -> None:
@@ -2625,6 +2706,7 @@ def _sync_check_state_from_badge(
         pass
 
 
+@_locked
 def stash_checks_rename(old_name: str, new_name: str) -> None:
     if old_name == new_name:
         return
@@ -2648,6 +2730,7 @@ def stash_checks_rename(old_name: str, new_name: str) -> None:
         pass
 
 
+@_locked
 def stash_checks_delete(name: str) -> None:
     """A committed/dropped stash's check state (and legacy
     badge overrides) go with it, so a later stash reusing
