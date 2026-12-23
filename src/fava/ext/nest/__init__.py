@@ -607,14 +607,16 @@ class Nest(FavaExtensionBase):
         manual override one step in the tap cycle (auto ->
         red -> yellow -> green -> na -> auto; from auto
         red the first tap lands on yellow) for a stash
-        (by name). Touches neither the stash nor its log,
-        so the queue order does not change."""
+        (by name). A check change, so it touches the
+        stash log and sends the stash to the bottom of
+        the queue (Marvin, 2026-12-23)."""
         data = request.get_json(force=True)
         try:
             result = core.stash_badge_cycle(
                 str(data.get("name", "")),
                 str(data.get("badge", "")),
                 str(data.get("base_state", "")) or None,
+                repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -625,14 +627,16 @@ class Nest(FavaExtensionBase):
         """POST endpoint: set a readiness badge's manual
         override to the explicit state the page settled
         on after debouncing taps (red/yellow/green/na, or
-        auto to clear). Touches neither the stash nor its
-        log, so the queue order does not change."""
+        auto to clear). A check change, so it touches
+        the stash log and sends the stash to the bottom
+        of the queue (Marvin, 2026-12-23)."""
         data = request.get_json(force=True)
         try:
             result = core.stash_badge_set(
                 str(data.get("name", "")),
                 str(data.get("badge", "")),
                 str(data.get("state", "")) or None,
+                repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -694,15 +698,17 @@ class Nest(FavaExtensionBase):
     def stash_check_set_status(self) -> Response:
         """POST endpoint: set Marvin's status on one leaf
         check for one stash (by name), the explicit state
-        the page settled on after debouncing taps. Touches
-        neither the stash nor its log, so queue order does
-        not change."""
+        the page settled on after debouncing taps. A
+        check change, so it touches the stash log and
+        sends the stash to the bottom of the queue
+        (Marvin, 2026-12-23)."""
         data = request.get_json(force=True)
         try:
             result = core.stash_check_set_status(
                 str(data.get("name", "")),
                 str(data.get("check_id", "")),
                 str(data.get("status", "")) or None,
+                repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
@@ -713,7 +719,9 @@ class Nest(FavaExtensionBase):
         """POST endpoint: set Muse's status on one leaf
         check for one stash (by name) -- the second badge.
         Muse changes only her own status, never Marvin's;
-        his all-green makes a stash ready to apply/commit."""
+        his all-green makes a stash ready to apply/commit.
+        No repo is passed: Muse's sets never touch the
+        stash log, so they never reorder Marvin's queue."""
         data = request.get_json(force=True)
         try:
             result = core.stash_check_set_muse_status(
@@ -728,7 +736,10 @@ class Nest(FavaExtensionBase):
     @extension_endpoint("stash-check-set-message", ["POST"])
     def stash_check_set_message(self) -> Response:
         """POST endpoint: store one leaf check's short message
-        (<= 200 characters) for one stash (by name)."""
+        (<= 200 characters) for one stash (by name). Save
+        message / Send to Muse is a check change, so it
+        touches the stash log and sends the stash to the
+        bottom of the queue (Marvin, 2026-12-23)."""
         data = request.get_json(force=True)
         try:
             result = core.stash_check_set_message(
@@ -736,6 +747,7 @@ class Nest(FavaExtensionBase):
                 str(data.get("check_id", "")),
                 str(data.get("message", "")),
                 stamp=str(data.get("stamp", "")) or None,
+                repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})

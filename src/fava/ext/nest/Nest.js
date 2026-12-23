@@ -1151,17 +1151,24 @@ export default {
       }
       return url;
     };
-    const newestStashName = (excludeName = null) => {
-      const cards = [...document.querySelectorAll(".bp-stash")]
+    const stashCardNames = (excludeName = null) =>
+      [...document.querySelectorAll(".bp-stash")]
         .filter(
           (el) =>
             el instanceof HTMLElement &&
             el.dataset.name &&
             el.dataset.name !== excludeName,
-        );
-      return cards.length
-        ? cards[cards.length - 1].dataset.name
-        : null;
+        )
+        .map((el) => el.dataset.name);
+    const newestStashName = (excludeName = null) => {
+      const names = stashCardNames(excludeName);
+      return names.length ? names[names.length - 1] : null;
+    };
+    // Cards render in queue order, so the first card is
+    // the top of the queue (oldest last-activity).
+    const firstStashName = (excludeName = null) => {
+      const names = stashCardNames(excludeName);
+      return names.length ? names[0] : null;
     };
     const setStashParam = (name) => {
       try {
@@ -1174,7 +1181,13 @@ export default {
         // History unavailable; the page still works.
       }
     };
-    const stashEntryOp = (cls, endpoint, confirmText, busyText) => {
+    const stashEntryOp = (
+      cls,
+      endpoint,
+      confirmText,
+      busyText,
+      landing = "newest",
+    ) => {
       for (const link of document.querySelectorAll(cls)) {
         link.addEventListener("click", (event) => {
           event.preventDefault();
@@ -1187,12 +1200,19 @@ export default {
             .then((res) => {
               if (res.ok) {
                 // The stash is gone after apply/commit/drop:
-                // land on the solo page of the next newest
-                // remaining stash (Marvin, 2026-12-18), or
-                // the list when none remain. Submit-all
+                // land on a remaining stash's solo page, or
+                // the list when none remain. Apply and Drop
+                // land on the next newest (Marvin,
+                // 2026-12-18); Apply & Commit lands on the
+                // first stash in the list, the top of the
+                // queue (Marvin, 2026-12-23). Submit-all
                 // keeps its stash, so it stays put.
                 if (endpoint !== "stash-submit-all") {
-                  setStashParam(newestStashName(name));
+                  setStashParam(
+                    landing === "first"
+                      ? firstStashName(name)
+                      : newestStashName(name),
+                  );
                 }
                 window.location.reload();
               } else {
@@ -1216,6 +1236,7 @@ export default {
       "stash-apply-commit",
       null,
       "Applying and committing the stash…",
+      "first",
     );
     stashEntryOp(
       ".bp-stash-drop",
@@ -1932,6 +1953,19 @@ export default {
             key: entry.key,
             state: res.override ?? null,
           });
+          // A check change touches the stash, sending it
+          // to the bottom of the queue (Marvin,
+          // 2026-12-23): re-sort the cards in place, as
+          // after a Send to Muse. (Defined below; only
+          // called after page load, so the closure is
+          // ready.)
+          reloadStashOrder().catch(() => {
+            say(
+              "Check saved — the stash list did not " +
+                "re-sort; reload to see the new order.",
+              true,
+            );
+          });
         })
         .catch(() => {
           say("Check update failed.", true);
@@ -1973,10 +2007,12 @@ export default {
         checkFlush(entry);
       }
     });
-    // Re-sort stash cards into queue order in place after a
-    // Send to Muse (the send touched the stash, so it
-    // goes to the bottom; Marvin, 2026-12-13). Existing
-    // card elements move, never re-render.
+    // Re-sort stash cards into queue order in place after
+    // anything that touches a stash -- a Send to Muse
+    // (Marvin, 2026-12-13) or a check change: badge tap,
+    // Save message (Marvin, 2026-12-23) -- so it goes to
+    // the bottom. Existing card elements move, never
+    // re-render.
     const applyStashOrder = (order) => {
       const rank = new Map(
         order.map((hash, index) => [hash, index]),
@@ -2407,6 +2443,17 @@ export default {
               // Collapse on success (Marvin, 2026-12-21);
               // a failed save stays open with text kept.
               setExpanded(editor, false);
+              // Saving a check message is a check change:
+              // the stash goes to the bottom of the queue
+              // (Marvin, 2026-12-23).
+              reloadStashOrder().catch(() => {
+                say(
+                  "Check message saved — the stash list " +
+                    "did not re-sort; reload to see the " +
+                    "new order.",
+                  true,
+                );
+              });
             }
           });
         });

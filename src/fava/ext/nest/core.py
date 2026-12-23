@@ -718,13 +718,16 @@ def _selector_for_hash(repo: Path, commit: str) -> tuple[str, str]:
 # a stash whose log lacks one backfills it from the stash
 # commit's date and a how inferred from the name.
 STASH_LOG_DIR = "t/stash-logs"
+# Log stamps carry seconds (Marvin, 2026-12-23) so two
+# stashes touched in the same minute still order by
+# recency; older minute-only stamps still parse.
 _STASH_LOG_ENTRY = re.compile(
-    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+ — "
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})? \S+ — "
     r"(?:(?:Marvin|Muse): |Created\b)",
     re.M,
 )
 _STASH_LOG_CREATED = re.compile(
-    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} \S+ — Created\b"
+    r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})? \S+ — Created\b"
 )
 
 
@@ -771,7 +774,7 @@ def _ensure_stash_logs_excluded(repo: Path) -> None:
         pass  # the picker filters still hide the logs
 
 
-def _stash_log_stamp(when=None) -> str:
+def _stash_log_stamp(when=None, seconds: bool = False) -> str:
     from datetime import datetime
 
     if isinstance(when, str) and when:
@@ -789,7 +792,12 @@ def _stash_log_stamp(when=None) -> str:
         when = when.astimezone(ZoneInfo("America/New_York"))
     except Exception:  # noqa: BLE001
         pass
-    return when.strftime("%Y-%m-%d %H:%M %Z")
+    # Log entries pass seconds=True: queue order reads
+    # these stamps, and minute precision would tie two
+    # stashes touched in the same minute (Marvin,
+    # 2026-12-23). Check-message stamps stay minute-only.
+    fmt = "%Y-%m-%d %H:%M:%S %Z" if seconds else "%Y-%m-%d %H:%M %Z"
+    return when.strftime(fmt)
 
 
 def stash_log_prepend(
@@ -809,12 +817,29 @@ def stash_log_prepend(
         if target.is_file()
         else ""
     )
-    entry = f"{_stash_log_stamp(when)} — {who}: {message}\n"
+    entry = (
+        f"{_stash_log_stamp(when, seconds=True)}"
+        f" — {who}: {message}\n"
+    )
     body = entry + ("\n" + old if old.strip() else "")
     tmp = target.with_suffix(".txt.tmp")
     tmp.write_text(body, encoding="utf-8")
     tmp.replace(target)
     return f"{STASH_LOG_DIR}/{target.name}"
+
+
+def stash_touch(repo: Path, name: str, message: str) -> None:
+    """Record activity on a stash in its log, which is
+    what queue order reads (sort_stashes_queue): the
+    newest log stamp is the stash's last activity, so a
+    touch sends it to the bottom of the revolving-door
+    queue. Used for Marvin's check changes (badge taps,
+    Save message, Send to Muse on a check; Marvin,
+    2026-12-23) -- his reviewing activity reorders his
+    queue. Muse's own programmatic check-status sets do
+    not touch, so a batch of her fixes never shuffles
+    the queue under him."""
+    stash_log_prepend(repo, name, "Marvin", message)
 
 
 def stash_log_entries(repo: Path, name: str) -> list[str]:
@@ -866,7 +891,7 @@ def stash_log_ensure_created(
         return False
     if how is None:
         how = infer_created_how(name)
-    entry = f"{_stash_log_stamp(when)} — Created"
+    entry = f"{_stash_log_stamp(when, seconds=True)} — Created"
     if how:
         entry += f" {how}"
     _ensure_stash_logs_excluded(repo)
@@ -893,23 +918,29 @@ def stash_log_for_stash(repo: Path, entry: dict) -> dict:
 
 
 _STASH_LOG_STAMP = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) \S+ — "
+    r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?) \S+ — "
 )
 
 
 def _parse_activity_stamp(text: str):
     """A log entry's timestamp as an aware datetime, or None.
-    Log stamps are America/New_York wall time ("2026-12-12
-    07:12 EST — ..."); the zone abbreviation is ignored and
-    the wall time read in that zone."""
+    Log stamps are America/New_York wall time ("2026-12-23
+    07:12:34 EST — ..."; older entries minute-only); the
+    zone abbreviation is ignored and the wall time read
+    in that zone."""
     from datetime import datetime
 
     m = _STASH_LOG_STAMP.match(text)
     if not m:
         return None
     try:
+        fmt = (
+            "%Y-%m-%d %H:%M:%S"
+            if m.group(2).count(":") == 2
+            else "%Y-%m-%d %H:%M"
+        )
         naive = datetime.strptime(
-            f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M"
+            f"{m.group(1)} {m.group(2)}", fmt
         )
     except ValueError:
         return None
@@ -949,9 +980,10 @@ def stash_last_activity(repo: Path, entry: dict):
 def sort_stashes_queue(repo: Path, stashes: list[dict]) -> list[dict]:
     """Display order (Marvin, 2026-12-12): a revolving-door
     queue, oldest last-activity at the top, so he works the
-    top stash and any change -- a message, Muse's result, a
-    rebuild -- sends it to the bottom while he works the
-    next. Attaches "last_activity" (ISO) to each entry.
+    top stash and any change -- a message, a check change
+    by Marvin, Muse's result, a rebuild -- sends it to
+    the bottom while he works the next. Attaches
+    "last_activity" (ISO) to each entry.
     stash_list itself stays git's newest-first for its other
     callers; only the page sorts. Ties break by name then
     commit so the order never jitters between loads."""
@@ -1101,7 +1133,7 @@ def backfill_stash_logs(
             if match is None:
                 continue
             entry = (
-                f"{_stash_log_stamp(row.get('finished_at'))}"
+                f"{_stash_log_stamp(row.get('finished_at'), seconds=True)}"
                 f" — Muse: {result}"
             )
             if entry in stash_log_entries(repo, match):
@@ -1509,8 +1541,9 @@ def stash_linked_docs(
 # ~/.branch-review/stash-badge-na.json (the original
 # does-not-apply file; its old {name: ["P"]} list form is
 # read as an na override, and the old P/R keys migrate to
-# plaid/payment) and touches neither the stash nor its
-# log, so the revolving-door queue order does not change.
+# plaid/payment). A tap changes a check, so it touches
+# the stash log and sends the stash to the bottom of
+# the revolving-door queue (Marvin, 2026-12-23).
 # Manual vs auto is told apart only by the badge title in
 # the page; no ring/border (Marvin, 2026-12-17). Taps are
 # debounced in the page and land here as one explicit
@@ -1591,7 +1624,10 @@ def _write_badge_override_map(
 
 
 def stash_badge_cycle(
-    name: str, badge: str, base_state: str | None = None
+    name: str,
+    badge: str,
+    base_state: str | None = None,
+    repo: Path | None = None,
 ) -> dict:
     """Advance one badge's manual override to the next
     state in the tap cycle: red -> yellow -> green ->
@@ -1625,6 +1661,12 @@ def stash_badge_cycle(
         data.pop(name, None)
     _write_badge_override_map(data)
     _sync_check_state_from_badge(name, badge, nxt)
+    if repo is not None:
+        stash_touch(
+            repo,
+            name,
+            f"Check '{_BADGE_LABELS[badge]}' set to {nxt}",
+        )
     return {
         "name": name,
         "badge": badge,
@@ -1634,7 +1676,10 @@ def stash_badge_cycle(
 
 
 def stash_badge_set(
-    name: str, badge: str, state: str | None
+    name: str,
+    badge: str,
+    state: str | None,
+    repo: Path | None = None,
 ) -> dict:
     """Set one badge's manual override to an explicit
     state (red/yellow/green/na), or clear it back to
@@ -1644,7 +1689,9 @@ def stash_badge_set(
     and sends only the final desired state once clicks
     go quiet, so this is idempotent where the cycle
     endpoint is not: a retried or reordered send cannot
-    advance the badge past where Marvin left it."""
+    advance the badge past where Marvin left it. A real
+    change touches the stash (stash log) when ``repo``
+    is given, like a check tap (Marvin, 2026-12-23)."""
     badge = _BADGE_LEGACY_KEYS.get(badge, badge)
     if badge not in _BADGE_KEYS:
         raise BranchError(f"unknown badge: {badge}")
@@ -1654,6 +1701,7 @@ def stash_badge_set(
         raise BranchError(f"unknown badge state: {state}")
     data = _badge_override_map()
     overrides = data.get(name, {})
+    changed = overrides.get(badge) != state
     if state is None:
         overrides.pop(badge, None)
     else:
@@ -1664,6 +1712,13 @@ def stash_badge_set(
         data.pop(name, None)
     _write_badge_override_map(data)
     _sync_check_state_from_badge(name, badge, state)
+    if changed and repo is not None:
+        stash_touch(
+            repo,
+            name,
+            f"Check '{_BADGE_LABELS[badge]}' set to "
+            f"{state or 'auto'}",
+        )
     return {
         "name": name,
         "badge": badge,
@@ -1911,9 +1966,11 @@ def stash_badges(
 # in ~/.branch-review/stash-checks.json (absent = the
 # defaults below, so deleting every check sticks: an
 # existing empty list is respected); per-stash state in
-# ~/.branch-review/stash-check-state.json. Neither file
-# touches the stash or its log, so queue order is stable,
-# exactly as badge taps behaved.
+# ~/.branch-review/stash-check-state.json. Marvin
+# changing a check (tap, Save message, Send to Muse)
+# touches the stash log, sending the stash to the
+# bottom of the queue (Marvin, 2026-12-23); Muse's
+# programmatic status/message sets do not.
 CHECKS_CONFIG_PATH = (
     Path.home() / ".branch-review" / "stash-checks.json"
 )
@@ -2404,6 +2461,7 @@ def stash_check_set_status(
     check_id: str,
     status: str | None,
     who: str = "marvin",
+    repo: Path | None = None,
 ) -> dict:
     """Set one owner's status on one leaf check for one
     stash (red/yellow/green/na), or clear it to
@@ -2411,7 +2469,11 @@ def stash_check_set_status(
     "marvin" (the page's badge taps) or "muse" (Muse's own
     badge; Muse never changes Marvin's status, and the
     page never changes Muse's). Marvin's auto-check
-    overrides mirror to the legacy badge file."""
+    overrides mirror to the legacy badge file. When
+    ``repo`` is given and Marvin's status actually
+    changes, the stash is touched (stash log), sending
+    it to the bottom of the queue (Marvin, 2026-12-23);
+    Muse's sets never touch."""
     if who not in ("marvin", "muse"):
         raise BranchError(f"unknown check owner: {who}")
     key = "status" if who == "marvin" else "muse_status"
@@ -2423,6 +2485,7 @@ def stash_check_set_status(
     state = _load_check_state(strict=True)
     per_check = state.setdefault(name, {})
     entry = per_check.setdefault(check_id, {})
+    changed = entry.get(key) != status
     if status is None:
         entry.pop(key, None)
     else:
@@ -2443,6 +2506,13 @@ def stash_check_set_status(
                 for stash, kept in legacy.items()
                 if kept
             }
+        )
+    if changed and who == "marvin" and repo is not None:
+        stash_touch(
+            repo,
+            name,
+            f"Check '{definition['name']}' set to "
+            f"{status or 'auto'}",
         )
     return {
         "name": name,
@@ -2469,6 +2539,7 @@ def stash_check_set_message(
     check_id: str,
     message: str,
     stamp: str | None = None,
+    repo: Path | None = None,
 ) -> dict:
     """Store one leaf check's short message for one stash
     (at most 200 typed characters; blank clears it).
@@ -2482,8 +2553,15 @@ def stash_check_set_message(
     empty send stores just "Sent to Muse <stamp>", so the
     check shows when it was sent; an empty save still
     clears. No stamp (programmatic callers, e.g. Muse
-    setting her own message) stores the text as given."""
-    _leaf_check_or_raise(check_id)
+    setting her own message) stores the text as given.
+    A page save/send that changes the stored message
+    touches the stash (stash log) when ``repo`` is given,
+    sending it to the bottom of the queue (Marvin,
+    2026-12-23); a programmatic set never does. (A send
+    also logs Marvin's message itself via
+    send_context_message; this entry names the check and
+    still lands if the send then fails.)"""
+    definition = _leaf_check_or_raise(check_id)
     if stamp not in (None, "save", "sent"):
         raise BranchError(f"unknown check message stamp: {stamp}")
     message = message.strip()
@@ -2501,6 +2579,7 @@ def stash_check_set_message(
     state = _load_check_state(strict=True)
     per_check = state.setdefault(name, {})
     entry = per_check.setdefault(check_id, {})
+    changed = entry.get("message", "") != message
     if message:
         entry["message"] = message
     else:
@@ -2508,6 +2587,13 @@ def stash_check_set_message(
     if not entry:
         per_check.pop(check_id, None)
     _write_check_state(state)
+    if changed and stamp is not None and repo is not None:
+        stash_touch(
+            repo,
+            name,
+            f"Check '{definition['name']}' message "
+            + ("sent to Muse" if stamp == "sent" else "saved"),
+        )
     return {
         "name": name,
         "check_id": check_id,
