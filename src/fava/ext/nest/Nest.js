@@ -2542,16 +2542,28 @@ export default {
               sendBtn.disabled = false;
               if (!res) return;
               if (res.ok) {
-                say("Sent to Muse");
                 setExpanded(editor, false);
-                reloadStashOrder().catch(() => {
-                  say(
-                    "Sent to Muse — the stash list did " +
-                      "not re-sort; reload to see the new " +
-                      "order.",
-                    true,
-                  );
-                });
+                // The sent stash goes to the bottom of
+                // the queue; switch to the stash now at
+                // the top of the list, solo (Marvin,
+                // 2026-12-23). Re-sort first so the top
+                // is read from the new order; even if
+                // that fetch fails, the first card that
+                // is not the sent stash is the new top,
+                // since touching one stash does not
+                // reorder the rest. The only stash
+                // stays put.
+                reloadStashOrder()
+                  .catch(() => {})
+                  .then(() => {
+                    const top = firstStashName(stashName);
+                    if (!top) {
+                      say("Sent to Muse");
+                      return;
+                    }
+                    setStashParam(top);
+                    flashAndReload("Sent to Muse");
+                  });
               } else {
                 say(
                   res.error ?? "Sending to Muse failed.",
