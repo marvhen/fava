@@ -62,6 +62,42 @@ export default {
         spinner.remove();
       };
     };
+    // Spin the header logo the way fava itself does for slow
+    // work (its is_loading store is internal to the router, so
+    // mirror the HeaderIcon styling on the logo element
+    // directly). Shared by every slow operation on this page --
+    // switch/create, soft reset, moving a commit -- so the
+    // working signal is always the same.
+    const logo =
+      document.querySelector("header > svg") ??
+      document.querySelector("header svg");
+    if (!document.getElementById("bp-spin-style")) {
+      const spinStyle = document.createElement("style");
+      spinStyle.id = "bp-spin-style";
+      spinStyle.textContent = `
+      @keyframes bp-spinner { to { transform: rotate(360deg); } }
+      .bp-loading { padding: 0; border-top: 2px solid var(--header-color, #888); border-radius: 50%; animation: bp-spinner 1s linear infinite; }
+      .bp-loading path { opacity: 0; }
+      .bp-busy { opacity: 0.65; pointer-events: none; }
+      .bp-busy-spinner { display: inline-block; width: 0.8em; height: 0.8em; margin-left: 0.45em; vertical-align: -0.1em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: bp-spinner 0.8s linear infinite; }
+    `;
+      document.head.appendChild(spinStyle);
+    }
+    const spinStart = () => {
+      if (logo) logo.classList.add("bp-loading");
+    };
+    const spinStop = () => {
+      if (logo) logo.classList.remove("bp-loading");
+    };
+    // Init runs on page load and after every async refresh
+    // swap -- both idle moments. Clear any stale spin left
+    // on the header (which the async refresh preserves):
+    // before async refresh, the full reload that ended an
+    // operation cleared it, so success paths never called
+    // spinStop and the logo spun forever (Marvin,
+    // 2026-12-23).
+    spinStop();
+
     // Async refresh (Marvin, 2026-12-23): operations used to
     // end in a full page reload. Instead fetch the page,
     // swap only the Nest root (#bp-root) for the fresh
@@ -87,6 +123,7 @@ export default {
         window.location.reload();
       };
       if (!root || !window.fetch || !window.DOMParser) {
+        spinStop();
         fullReload();
         return Promise.resolve(false);
       }
@@ -189,40 +226,14 @@ export default {
           // The fava header's branch label lives outside
           // Nest; it refreshes on window focus.
           window.dispatchEvent(new Event("focus"));
+          spinStop();
           return true;
         })
         .catch(() => {
+          spinStop();
           fullReload();
           return false;
         });
-    };
-
-    // Spin the header logo the way fava itself does for slow
-    // work (its is_loading store is internal to the router, so
-    // mirror the HeaderIcon styling on the logo element
-    // directly). Shared by every slow operation on this page --
-    // switch/create, soft reset, moving a commit -- so the
-    // working signal is always the same.
-    const logo =
-      document.querySelector("header > svg") ??
-      document.querySelector("header svg");
-    if (!document.getElementById("bp-spin-style")) {
-      const spinStyle = document.createElement("style");
-      spinStyle.id = "bp-spin-style";
-      spinStyle.textContent = `
-      @keyframes bp-spinner { to { transform: rotate(360deg); } }
-      .bp-loading { padding: 0; border-top: 2px solid var(--header-color, #888); border-radius: 50%; animation: bp-spinner 1s linear infinite; }
-      .bp-loading path { opacity: 0; }
-      .bp-busy { opacity: 0.65; pointer-events: none; }
-      .bp-busy-spinner { display: inline-block; width: 0.8em; height: 0.8em; margin-left: 0.45em; vertical-align: -0.1em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: bp-spinner 0.8s linear infinite; }
-    `;
-      document.head.appendChild(spinStyle);
-    }
-    const spinStart = () => {
-      if (logo) logo.classList.add("bp-loading");
-    };
-    const spinStop = () => {
-      if (logo) logo.classList.remove("bp-loading");
     };
 
     const select = document.getElementById("bp-branch-select");
