@@ -66,9 +66,32 @@
     menu_open = !menu_open;
     if (menu_open) refresh_branch();
   }
+  // Busy spinner on the branch link while a switch/create/
+  // delete runs and the page reloads (Marvin, 2026-12-23).
+  // Plain DOM so the same code patches into the built
+  // bundle; hidden again on error (success reloads).
+  function show_branch_busy(on: boolean) {
+    const link = document.querySelector(".branch-link");
+    if (!link) return;
+    link.querySelector(".branch-busy-spinner")?.remove();
+    if (!on) return;
+    if (!document.getElementById("branch-busy-style")) {
+      const style = document.createElement("style");
+      style.id = "branch-busy-style";
+      style.textContent =
+        "@keyframes branch-busy-spin { to { transform: rotate(360deg); } }" +
+        ".branch-busy-spinner { display: inline-block; width: 0.8em; height: 0.8em; margin-left: 0.45em; vertical-align: -0.1em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: branch-busy-spin 0.8s linear infinite; }";
+      document.head.appendChild(style);
+    }
+    const spinner = document.createElement("span");
+    spinner.className = "branch-busy-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    link.appendChild(spinner);
+  }
   function switch_to(name: string) {
     if (busy || name === branch) return;
     busy = true;
+    show_branch_busy(true);
     fetch(branch_base + "switch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -79,13 +102,13 @@
         if (data.ok) {
           window.location.reload();
         } else {
-          busy = false;
+          busy = false; show_branch_busy(false);
           menu_open = false;
           window.alert(data.error || "switch failed");
         }
       })
       .catch(() => {
-        busy = false;
+        busy = false; show_branch_busy(false);
         menu_open = false;
         window.alert("switch failed");
       });
@@ -93,6 +116,7 @@
   function create_new() {
     if (busy) return;
     busy = true;
+    show_branch_busy(true);
     fetch(branch_base + "create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -103,13 +127,13 @@
         if (data.ok) {
           window.location.reload();
         } else {
-          busy = false;
+          busy = false; show_branch_busy(false);
           menu_open = false;
           window.alert(data.error || "create failed");
         }
       })
       .catch(() => {
-        busy = false;
+        busy = false; show_branch_busy(false);
         menu_open = false;
         window.alert("create failed");
       });
@@ -125,6 +149,7 @@
       return;
     }
     busy = true;
+    show_branch_busy(true);
     fetch(branch_base + "delete-current", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -135,13 +160,13 @@
         if (data.ok) {
           window.location.reload();
         } else {
-          busy = false;
+          busy = false; show_branch_busy(false);
           menu_open = false;
           window.alert(data.error || "delete failed");
         }
       })
       .catch(() => {
-        busy = false;
+        busy = false; show_branch_busy(false);
         menu_open = false;
         window.alert("delete failed");
       });

@@ -3,6 +3,7 @@
 /** @type import("../../../../frontend/src/extensions").ExtensionModule */
 export default {
   onExtensionPageLoad(ctx) {
+    const initNest = () => {
     // Raw file URLs carry no worktree token: the picker always
     // operates on the clone fava displays.
     const wtq = "";
@@ -26,6 +27,176 @@ export default {
       // No storage: nothing to restore.
     }
 
+    // Busy indicator (Marvin, 2026-12-23): every button or
+    // link that triggers an operation/reload shows a spinner
+    // and locks itself while the work runs, restored on
+    // completion or error; a second tap while busy is ignored
+    // (busy() returns null and the caller stands down).
+    const busy = (el) => {
+      const target =
+        el instanceof HTMLElement
+          ? el
+          : document.activeElement instanceof HTMLElement &&
+              (document.activeElement instanceof HTMLButtonElement ||
+                document.activeElement instanceof HTMLAnchorElement)
+            ? document.activeElement
+            : null;
+      if (!target || target.dataset.bpBusy) return null;
+      target.dataset.bpBusy = "1";
+      target.classList.add("bp-busy");
+      target.setAttribute("aria-busy", "true");
+      if (target instanceof HTMLButtonElement) {
+        target.disabled = true;
+      }
+      const spinner = document.createElement("span");
+      spinner.className = "bp-busy-spinner";
+      spinner.setAttribute("aria-hidden", "true");
+      target.append(spinner);
+      return () => {
+        delete target.dataset.bpBusy;
+        target.classList.remove("bp-busy");
+        target.removeAttribute("aria-busy");
+        if (target instanceof HTMLButtonElement) {
+          target.disabled = false;
+        }
+        spinner.remove();
+      };
+    };
+    // Async refresh (Marvin, 2026-12-23): operations used to
+    // end in a full page reload. Instead fetch the page,
+    // swap only the Nest root (#bp-root) for the fresh
+    // server render, and re-wire it -- the fava chrome, the
+    // header, and the scroll position stay put. Landing
+    // rules ride the URL exactly as before (?stash= set
+    // before the refresh, solo layout applied by init).
+    // Section expansion, expanded check parents, and scroll
+    // are restored where they still apply. If the fetch or
+    // parse fails, fall back to the old full reload -- the
+    // operation already succeeded server-side, so the page
+    // must show its result either way.
+    const refreshNest = (flashText, opts = {}) => {
+      const root = document.getElementById("bp-root");
+      const fullReload = () => {
+        if (flashText) {
+          try {
+            sessionStorage.setItem("bp-flash", flashText);
+          } catch {
+            // No storage: the reload still shows the change.
+          }
+        }
+        window.location.reload();
+      };
+      if (!root || !window.fetch || !window.DOMParser) {
+        fullReload();
+        return Promise.resolve(false);
+      }
+      const scrollY = window.scrollY;
+      const reopenCommits =
+        (() => {
+          try {
+            return sessionStorage.getItem("bp-reopen") === "commits";
+          } catch {
+            return false;
+          }
+        })();
+      const sectionState = [
+        "bp-commits",
+        "bp-staged-list",
+        "bp-changes-list",
+        "bp-stashes",
+      ].map((id) => [id, document.getElementById(id)?.hidden]);
+      const openChecks = new Set(
+        [...document.querySelectorAll(".bp-stash")].flatMap(
+          (card) =>
+            [...card.querySelectorAll(".bp-check-node")]
+              .filter((node) => {
+                const box = node.querySelector(
+                  ":scope > .bp-check-children",
+                );
+                return box && !box.hidden;
+              })
+              .map(
+                (node) =>
+                  `${card.dataset.name}\0${node.dataset.checkId}`,
+              ),
+        ),
+      );
+      return fetch(window.location.href)
+        .then((res) => {
+          if (!res.ok) throw new Error("refresh failed");
+          return res.text();
+        })
+        .then((html) => {
+          const parsed = new DOMParser().parseFromString(
+            html,
+            "text/html",
+          );
+          const fresh = parsed.getElementById("bp-root");
+          if (!fresh) throw new Error("no Nest root");
+          root.replaceWith(document.importNode(fresh, true));
+          initNest();
+          const solo = new URLSearchParams(
+            window.location.search,
+          ).has("stash");
+          if (!solo) {
+            for (const [id, hidden] of sectionState) {
+              const el = document.getElementById(id);
+              if (el && hidden !== undefined) el.hidden = hidden;
+            }
+          }
+          for (const card of document.querySelectorAll(
+            ".bp-stash",
+          )) {
+            for (const node of card.querySelectorAll(
+              ".bp-check-node",
+            )) {
+              if (
+                !openChecks.has(
+                  `${card.dataset.name}\0${node.dataset.checkId}`,
+                )
+              ) {
+                continue;
+              }
+              const box = node.querySelector(
+                ":scope > .bp-check-children",
+              );
+              const toggle = node.querySelector(
+                ":scope > .bp-check-row > .bp-check-toggle",
+              );
+              if (box) box.hidden = false;
+              if (toggle) {
+                toggle.setAttribute("aria-expanded", "true");
+                const chevron = toggle.querySelector(
+                  ".bp-check-chevron",
+                );
+                if (chevron) chevron.textContent = "▾";
+              }
+            }
+          }
+          if (opts.scrollTop) {
+            window.scrollTo(0, 0);
+          } else if (!reopenCommits) {
+            window.scrollTo(0, scrollY);
+          }
+          if (flashText) {
+            const freshStatus =
+              document.getElementById("bp-status");
+            if (freshStatus) {
+              freshStatus.textContent = flashText;
+              freshStatus.className = "";
+            }
+          }
+          // The fava header's branch label lives outside
+          // Nest; it refreshes on window focus.
+          window.dispatchEvent(new Event("focus"));
+          return true;
+        })
+        .catch(() => {
+          fullReload();
+          return false;
+        });
+    };
+
     // Spin the header logo the way fava itself does for slow
     // work (its is_loading store is internal to the router, so
     // mirror the HeaderIcon styling on the logo element
@@ -35,13 +206,18 @@ export default {
     const logo =
       document.querySelector("header > svg") ??
       document.querySelector("header svg");
-    const spinStyle = document.createElement("style");
-    spinStyle.textContent = `
+    if (!document.getElementById("bp-spin-style")) {
+      const spinStyle = document.createElement("style");
+      spinStyle.id = "bp-spin-style";
+      spinStyle.textContent = `
       @keyframes bp-spinner { to { transform: rotate(360deg); } }
       .bp-loading { padding: 0; border-top: 2px solid var(--header-color, #888); border-radius: 50%; animation: bp-spinner 1s linear infinite; }
       .bp-loading path { opacity: 0; }
+      .bp-busy { opacity: 0.65; pointer-events: none; }
+      .bp-busy-spinner { display: inline-block; width: 0.8em; height: 0.8em; margin-left: 0.45em; vertical-align: -0.1em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: bp-spinner 0.8s linear infinite; }
     `;
-    document.head.appendChild(spinStyle);
+      document.head.appendChild(spinStyle);
+    }
     const spinStart = () => {
       if (logo) logo.classList.add("bp-loading");
     };
@@ -80,7 +256,9 @@ export default {
       // controls. On failure everything is restored; on success
       // the page reloads onto the new branch.
       const changesBox = document.getElementById("bp-changes");
-      const beginOp = () => {
+      let restoreBranchBusy = null;
+      const beginOp = (btn) => {
+        restoreBranchBusy = busy(btn);
         if (changesBox) changesBox.hidden = true;
         select.disabled = true;
         switchBtn.disabled = true;
@@ -89,6 +267,8 @@ export default {
         spinStart();
       };
       const endOp = () => {
+        restoreBranchBusy?.();
+        restoreBranchBusy = null;
         if (changesBox) changesBox.hidden = false;
         select.disabled = false;
         pushBtn.disabled = false;
@@ -104,13 +284,13 @@ export default {
         // (named b<highest b number + 1>, local only -- no push,
         // no PR until the branch is pushed) and switches to it.
         if (select.value === "__create_new_branch__") {
-          beginOp();
+          beginOp(switchBtn);
           say("Creating the next branch…");
           ctx.api
             .post("create", {})
             .then((res) => {
               if (res.ok) {
-                window.location.reload();
+                refreshNest();
               } else {
                 say(res.error ?? "Create failed.", true);
                 endOp();
@@ -123,13 +303,13 @@ export default {
           return;
         }
         const branch = select.value;
-        beginOp();
+        beginOp(switchBtn);
         say(`Switching to ${branch}…`);
         ctx.api
           .post("switch", { branch })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
               say(res.error ?? "Switch failed.", true);
               endOp();
@@ -143,7 +323,7 @@ export default {
       pushBtn.addEventListener("click", () => {
         // Push the checked-out branch and open its PR if it has
         // none. Nothing else on the page changes, so no reload.
-        beginOp();
+        beginOp(pushBtn);
         say(`Pushing ${currentBranch}…`);
         ctx.api
           .post("push", {})
@@ -175,13 +355,13 @@ export default {
         ) {
           return;
         }
-        beginOp();
+        beginOp(deleteBtn);
         say(`Deleting ${branch}…`);
         ctx.api
           .post("delete", { branch })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
               say(res.error ?? "Delete failed.", true);
               endOp();
@@ -253,18 +433,22 @@ export default {
           entries,
         ) => {
           pre.replaceChildren();
-          const stashPost = (endpoint, body, busyText) => {
+          const stashPost = (endpoint, body, busyText, el) => {
+            const restoreBusy = busy(el);
+            if (!restoreBusy) return;
             say(busyText);
             ctx.api
               .post(endpoint, body)
               .then((res) => {
                 if (res.ok) {
-                  window.location.reload();
+                  refreshNest();
                 } else {
+                  restoreBusy();
                   say(res.error ?? "Operation failed.", true);
                 }
               })
               .catch(() => {
+                restoreBusy();
                 say("Operation failed.", true);
               });
           };
@@ -392,6 +576,7 @@ export default {
                   "stash-entry-move-bottom",
                   { hash: stashHash, path, entry_id: marker.id },
                   "Moving the entry to the bottom…",
+                  moveBtn,
                 );
               });
               code.append(moveBtn, document.createTextNode(" "));
@@ -412,6 +597,7 @@ export default {
                   "stash-entry-undo",
                   { hash: stashHash, path, entry_id: marker.id },
                   "Undoing the entry…",
+                  undoBtn,
                 );
               }
             });
@@ -775,6 +961,8 @@ export default {
             ) {
               return;
             }
+            const restoreBusy = busy(link);
+            if (!restoreBusy) return;
             say("Soft resetting…");
             spinStart();
             ctx.api
@@ -791,14 +979,16 @@ export default {
                   } catch {
                     // Storage unavailable: the reload still runs.
                   }
-                  window.location.reload();
+                  refreshNest();
                 } else {
                   spinStop();
+                  restoreBusy();
                   say(res.error ?? "Soft reset failed.", true);
                 }
               })
               .catch(() => {
                 spinStop();
+                restoreBusy();
                 say("Soft reset failed.", true);
               });
           });
@@ -841,6 +1031,8 @@ export default {
             ) {
               return;
             }
+            const restoreBusy = busy(btn);
+            if (!restoreBusy) return;
             say("Moving the commit…");
             spinStart();
             ctx.api
@@ -856,14 +1048,16 @@ export default {
                   } catch {
                     // Storage unavailable: the reload still runs.
                   }
-                  window.location.reload();
+                  refreshNest();
                 } else {
                   spinStop();
+                  restoreBusy();
                   say(res.error ?? "Move failed.", true);
                 }
               })
               .catch(() => {
                 spinStop();
+                restoreBusy();
                 say("Move failed.", true);
               });
           });
@@ -1011,17 +1205,21 @@ export default {
           .map((c) => c.dataset.path ?? "")
           .filter(Boolean);
         if (!paths.length) return;
+        const restoreBusy = busy(event.currentTarget);
+        if (!restoreBusy) return;
         say(`Staging ${paths.length} files…`);
         ctx.api
           .post("stage", { paths })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Staging failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Staging failed.", true);
           });
       });
@@ -1036,17 +1234,21 @@ export default {
         event.preventDefault();
         const paths = selectedPaths();
         if (!paths.length) return;
+        const restoreBusy = busy(event.currentTarget);
+        if (!restoreBusy) return;
         say(`Staging ${paths.length} files…`);
         ctx.api
           .post("stage", { paths })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Staging failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Staging failed.", true);
           });
       });
@@ -1073,7 +1275,9 @@ export default {
       });
     bulkCommitForm
       ?.querySelector(".bp-submit")
-      ?.addEventListener("click", () => {
+      ?.addEventListener("click", (event) => {
+        const restoreBusy = busy(event.currentTarget);
+        if (!restoreBusy) return;
         const input = bulkCommitForm.querySelector(
           ".bp-commit-message",
         );
@@ -1084,23 +1288,19 @@ export default {
           .post("commit-all", { message })
           .then((res) => {
             if (res.ok) {
-              try {
-                sessionStorage.setItem(
-                  "bp-flash",
-                  `Committed ${res.files} file(s) as ` +
-                    `${String(res.commit).slice(0, 7)} ` +
-                    `("${res.message}") on ${res.branch}: ` +
-                    `${(res.paths ?? []).join(", ")}`,
-                );
-              } catch {
-                // No storage: the reload still shows the result.
-              }
-              window.location.reload();
+              refreshNest(
+                `Committed ${res.files} file(s) as ` +
+                  `${String(res.commit).slice(0, 7)} ` +
+                  `("${res.message}") on ${res.branch}: ` +
+                  `${(res.paths ?? []).join(", ")}`,
+              );
             } else {
+              restoreBusy();
               say(res.error ?? "Commit failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Commit failed.", true);
           });
       });
@@ -1194,6 +1394,8 @@ export default {
           if (!(link instanceof HTMLElement)) return;
           const name = link.dataset.name ?? "";
           if (confirmText && !window.confirm(confirmText(name))) return;
+          const restoreBusy = busy(link);
+          if (!restoreBusy) return;
           say(busyText);
           ctx.api
             .post(endpoint, { hash: link.dataset.hash ?? "" })
@@ -1214,12 +1416,16 @@ export default {
                       : newestStashName(name),
                   );
                 }
-                window.location.reload();
+                refreshNest(null, {
+                  scrollTop: endpoint !== "stash-submit-all",
+                });
               } else {
+                restoreBusy();
                 say(res.error ?? "Operation failed.", true);
               }
             })
             .catch(() => {
+              restoreBusy();
               say("Operation failed.", true);
             });
         });
@@ -1255,19 +1461,23 @@ export default {
         `Submit every file in the “${name}” stash that is not already submitted to Muse? Muse deciphers each one and files it inside the stash.`,
       "Submitting the stash's files…",
     );
-    const stashCardOp = (endpoint, body, busyText, onOk) => {
+    const stashCardOp = (endpoint, body, busyText, onOk, el) => {
+      const restoreBusy = busy(el);
+      if (!restoreBusy) return;
       say(busyText);
       ctx.api
         .post(endpoint, body)
         .then((res) => {
           if (res.ok) {
             if (onOk) onOk();
-            window.location.reload();
+            refreshNest();
           } else {
+            restoreBusy();
             say(res.error ?? "Operation failed.", true);
           }
         })
         .catch(() => {
+          restoreBusy();
           say("Operation failed.", true);
         });
     };
@@ -1548,14 +1758,20 @@ export default {
       }
       // A bfcache restore can bring back the page as it
       // was before the solo layout ran; re-assert it.
-      window.addEventListener("pageshow", (event) => {
+      window.__bpPageshow = (event) => {
         if (!event.persisted) return;
         if (soloStashName) {
           applySoloStash(soloStashName);
         } else if (staleStashName) {
           applyStaleStash(staleStashName);
         }
-      });
+      };
+      if (!window.__bpPageshowBound) {
+        window.__bpPageshowBound = true;
+        window.addEventListener("pageshow", (event) =>
+          window.__bpPageshow?.(event),
+        );
+      }
     } else {
       try {
         const openHash = sessionStorage.getItem(stashOpenKey);
@@ -1676,6 +1892,8 @@ export default {
           "stash-file-delete",
           { hash: link.dataset.hash ?? "", path },
           "Removing the file from the stash…",
+          null,
+          link,
         );
       });
     }
@@ -1733,6 +1951,8 @@ export default {
           "stash-file-submit",
           { hash: link.dataset.hash ?? "", path },
           `Submitting ${path}…`,
+          null,
+          link,
         );
       });
     }
@@ -2001,17 +2221,22 @@ export default {
       checkRender(entry);
       if (action.type === "tap") checkSchedule(entry);
     });
-    window.addEventListener("pagehide", () => {
+    window.__bpFlushChecks = (useBeacon) => {
       for (const entry of checkStore.entries.values()) {
-        checkFlush(entry, true);
+        checkFlush(entry, useBeacon);
       }
-    });
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState !== "hidden") return;
-      for (const entry of checkStore.entries.values()) {
-        checkFlush(entry);
-      }
-    });
+    };
+    if (!window.__bpFlushBound) {
+      window.__bpFlushBound = true;
+      window.addEventListener("pagehide", () =>
+        window.__bpFlushChecks?.(true),
+      );
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          window.__bpFlushChecks?.(false);
+        }
+      });
+    }
     // Re-sort stash cards into queue order in place after
     // anything that touches a stash -- a Send to Muse
     // (Marvin, 2026-12-13) or a check change: badge tap,
@@ -2052,14 +2277,8 @@ export default {
         }
         applyStashOrder(res.order);
       });
-    const flashAndReload = (text) => {
-      try {
-        sessionStorage.setItem("bp-flash", text);
-      } catch {
-        // No storage: the reload still shows the change.
-      }
-      window.location.reload();
-    };
+    const flashAndReload = (text, opts) =>
+      refreshNest(text, opts);
     // The check-definition editor, built lazily per stash
     // card from the definitions the server rendered into
     // the container. Definitions are global, so a save
@@ -2154,6 +2373,10 @@ export default {
               ) {
                 return;
               }
+              const restoreBusy = busy(
+                document.activeElement,
+              );
+              if (!restoreBusy) return;
               ctx.api
                 .post("stash-check-delete", {
                   check_id: definition.id,
@@ -2164,15 +2387,17 @@ export default {
                       `Check "${definition.name}" deleted`,
                     );
                   } else {
+                    restoreBusy();
                     say(
                       res.error ?? "Deleting check failed.",
                       true,
                     );
                   }
                 })
-                .catch(() =>
-                  say("Deleting check failed.", true),
-                );
+                .catch(() => {
+                  restoreBusy();
+                  say("Deleting check failed.", true);
+                });
             }),
           );
           panel.append(row);
@@ -2234,7 +2459,8 @@ export default {
             parent_id: parentSelect.value,
           };
           if (initial.id) body.check_id = initial.id;
-          saveBtn.disabled = true;
+          const restoreBusy = busy(saveBtn);
+          if (!restoreBusy) return;
           ctx.api
             .post(
               initial.id
@@ -2243,7 +2469,6 @@ export default {
               body,
             )
             .then((res) => {
-              saveBtn.disabled = false;
               if (res.ok) {
                 flashAndReload(
                   initial.id
@@ -2251,11 +2476,12 @@ export default {
                     : `Check "${body.name}" added`,
                 );
               } else {
+                restoreBusy();
                 say(res.error ?? "Saving check failed.", true);
               }
             })
             .catch(() => {
-              saveBtn.disabled = false;
+              restoreBusy();
               say("Saving check failed.", true);
             });
         });
@@ -2474,9 +2700,10 @@ export default {
               return false;
             });
         saveBtn.addEventListener("click", () => {
-          saveBtn.disabled = true;
+          const restoreBusy = busy(saveBtn);
+          if (!restoreBusy) return;
           saveMessage("save").then((ok) => {
-            saveBtn.disabled = false;
+            restoreBusy();
             if (ok) {
               say("Check message saved");
               // Collapse on success (Marvin, 2026-12-21);
@@ -2520,7 +2747,8 @@ export default {
           // Muse gets Marvin's words (or empty, for the
           // synthesized instruction), never the stamp.
           const typed = stripCheckStamp(textarea.value);
-          sendBtn.disabled = true;
+          const restoreBusy = busy(sendBtn);
+          if (!restoreBusy) return;
           saveMessage("sent")
             .then((ok) => {
               if (!ok) return null;
@@ -2539,8 +2767,10 @@ export default {
               });
             })
             .then((res) => {
-              sendBtn.disabled = false;
-              if (!res) return;
+              if (!res) {
+                restoreBusy();
+                return;
+              }
               if (res.ok) {
                 setExpanded(editor, false);
                 // The sent stash goes to the bottom of
@@ -2558,13 +2788,15 @@ export default {
                   .then(() => {
                     const top = firstStashName(stashName);
                     if (!top) {
+                      restoreBusy();
                       say("Sent to Muse");
                       return;
                     }
                     setStashParam(top);
-                    flashAndReload("Sent to Muse");
+                    flashAndReload("Sent to Muse", { scrollTop: true });
                   });
               } else {
+                restoreBusy();
                 say(
                   res.error ?? "Sending to Muse failed.",
                   true,
@@ -2572,7 +2804,7 @@ export default {
               }
             })
             .catch(() => {
-              sendBtn.disabled = false;
+              restoreBusy();
               say("Sending to Muse failed.", true);
             });
         });
@@ -2650,7 +2882,7 @@ export default {
       wrap.append(menu);
       return wrap;
     };
-    document.addEventListener("click", (event) => {
+    window.__bpLinksClick = (event) => {
       const editLink = event.target.closest?.(".bp-links-edit");
       if (!editLink) return;
       event.preventDefault();
@@ -2704,11 +2936,12 @@ export default {
       text.focus();
       cancelBtn.addEventListener("click", () => form.remove());
       saveBtn.addEventListener("click", () => {
-        saveBtn.disabled = true;
+        const restoreBusy = busy(saveBtn);
+        if (!restoreBusy) return;
         ctx.api
           .post("stash-links-save", { text: text.value })
           .then((res) => {
-            saveBtn.disabled = false;
+            restoreBusy();
             if (!res.ok) {
               say(res.error ?? "Saving links failed.", true);
               return;
@@ -2730,11 +2963,17 @@ export default {
             say("Links saved");
           })
           .catch(() => {
-            saveBtn.disabled = false;
+            restoreBusy?.();
             say("Saving links failed.", true);
           });
       });
-    });
+    };
+    if (!window.__bpLinksBound) {
+      window.__bpLinksBound = true;
+      document.addEventListener("click", (event) =>
+        window.__bpLinksClick?.(event),
+      );
+    }
     // Create an entry for a stashed document, inside the
     // stash: the Part-by-Part Editor opens in create mode
     // seeded from the file's name, and saving files the
@@ -3133,6 +3372,10 @@ export default {
       const submit = () => {
         const paths = getPaths();
         if (!paths.length) return;
+        const restoreBusy = busy(
+          form.querySelector(".bp-submit"),
+        );
+        if (!restoreBusy) return;
         const target =
           targetSelect instanceof HTMLSelectElement
             ? targetSelect.value
@@ -3143,12 +3386,14 @@ export default {
             .post("stash-add", { paths, target, unstaged })
             .then((res) => {
               if (res.ok) {
-                window.location.reload();
+                refreshNest();
               } else {
+                restoreBusy();
                 say(res.error ?? "Adding to the stash failed.", true);
               }
             })
             .catch(() => {
+              restoreBusy();
               say("Adding to the stash failed.", true);
             });
           return;
@@ -3158,6 +3403,7 @@ export default {
             ? nameInput.value.trim()
             : "";
         if (!name) {
+          restoreBusy();
           say("A stash name is required.", true);
           return;
         }
@@ -3166,12 +3412,14 @@ export default {
           .post("stash-selected", { paths, name, unstaged })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Stash failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Stash failed.", true);
           });
       };
@@ -3236,6 +3484,8 @@ export default {
         event.preventDefault();
         const paths = stagedSelectedPaths();
         if (!paths.length) return;
+        const restoreBusy = busy(event.currentTarget);
+        if (!restoreBusy) return;
         say(
           `Unstaging ${paths.length} file${paths.length === 1 ? "" : "s"}…`,
         );
@@ -3243,12 +3493,14 @@ export default {
           .post("unstage", { paths })
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Operation failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Operation failed.", true);
           });
       });
@@ -3427,32 +3679,40 @@ export default {
         ) {
           return;
         }
+        const restoreBusy = busy(event.currentTarget);
+        if (!restoreBusy) return;
         say("Committing the staged changes…");
         ctx.api
           .post("commit-staged", {})
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Operation failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Operation failed.", true);
           });
       });
-    const runBulkOp = (endpoint, payload, busyText) => {
+    const runBulkOp = (endpoint, payload, busyText, el) => {
       if (selectedBoxes().length < 2) return;
+      const restoreBusy = busy(el);
+      if (!restoreBusy) return;
       say(busyText);
       ctx.api
         .post(endpoint, payload)
         .then((res) => {
           if (!res.ok) {
+            restoreBusy();
             say(res.error ?? "Operation failed.", true);
             return;
           }
           const errors = res.errors ?? [];
           if (errors.length) {
+            restoreBusy();
             say(
               `Done with errors: ${errors
                 .map((e) => `${e.path}: ${e.error}`)
@@ -3460,10 +3720,11 @@ export default {
               true,
             );
           } else {
-            window.location.reload();
+            refreshNest();
           }
         })
         .catch(() => {
+          restoreBusy();
           say("Operation failed.", true);
         });
     };
@@ -3480,6 +3741,7 @@ export default {
             "bulk-delete",
             { paths },
             `Deleting ${paths.length} files…`,
+            event.currentTarget,
           );
         }
       });
@@ -3547,6 +3809,7 @@ export default {
             "bulk-submit",
             { paths },
             `Submitting ${paths.length} files…`,
+            event.currentTarget,
           );
         }
       });
@@ -3565,6 +3828,7 @@ export default {
             "bulk-submit-together",
             { paths },
             `Submitting ${paths.length} files as one entry…`,
+            event.currentTarget,
           );
         }
       });
@@ -5373,7 +5637,8 @@ export default {
               row.className = "bp-doc-op bp-entry-cand";
               row.textContent = `${cand.date} ${cand.payee}${cand.narrative ? ` "${cand.narrative}"` : ""} — ${cand.bean_path}${cand.staged ? " (staged)" : ""}`;
               row.addEventListener("click", () => {
-                row.disabled = true;
+                const restoreBusy = busy(row);
+                if (!restoreBusy) return;
                 ctx.api
                   .post("entry-add-doc", {
                     bean_path: cand.bean_path,
@@ -5383,9 +5648,9 @@ export default {
                   })
                   .then((res2) => {
                     if (res2.ok) {
-                      window.location.reload();
+                      refreshNest();
                     } else {
-                      row.disabled = false;
+                      restoreBusy();
                       say(
                         res2.error ?? "Could not add the document.",
                         true,
@@ -5393,7 +5658,7 @@ export default {
                     }
                   })
                   .catch(() => {
-                    row.disabled = false;
+                    restoreBusy();
                     say("Could not add the document.", true);
                   });
               });
@@ -5636,18 +5901,22 @@ export default {
           partBook.addEventListener("change", composeTarget);
         }
       }
-      const runFileOp = (endpoint, payload, busyText) => {
+      const runFileOp = (endpoint, payload, busyText, el) => {
+        const restoreBusy = busy(el);
+        if (!restoreBusy) return;
         say(busyText);
         ctx.api
           .post(endpoint, payload)
           .then((res) => {
             if (res.ok) {
-              window.location.reload();
+              refreshNest();
             } else {
+              restoreBusy();
               say(res.error ?? "Operation failed.", true);
             }
           })
           .catch(() => {
+            restoreBusy();
             say("Operation failed.", true);
           });
       };
@@ -5666,7 +5935,7 @@ export default {
           event.stopPropagation();
           if (act === "delete") {
             if (window.confirm(`Delete ${path} from this branch?`)) {
-              runFileOp("file-delete", { path }, `Deleting ${path}…`);
+              runFileOp("file-delete", { path }, `Deleting ${path}…`, link);
             }
           } else if (act === "rename") {
             hideForms();
@@ -5720,18 +5989,19 @@ export default {
                 `Submit ${path} to Muse to decipher and place it?`,
               )
             ) {
-              runFileOp("file-submit", { path }, `Submitting ${path}…`);
+              runFileOp("file-submit", { path }, `Submitting ${path}…`, link);
             }
           } else if (act === "stash") {
             hideForms();
             openStashForm(fileStashForm, fileStashWired);
           } else if (act === "stage") {
-            runFileOp("stage", { paths: [path] }, `Staging ${path}…`);
+            runFileOp("stage", { paths: [path] }, `Staging ${path}…`, link);
           } else if (act === "unstage") {
             runFileOp(
               "unstage",
               { paths: [path] },
               `Unstaging ${path}…`,
+              link,
             );
           }
         });
@@ -6002,6 +6272,7 @@ export default {
                     "entry-undo",
                     { path, entry_id: marker.id, staged: stagedCard },
                     "Undoing the entry…",
+                    undoBtn,
                   );
                 }
               });
@@ -6018,6 +6289,7 @@ export default {
                     "entry-stage",
                     { path, entry_id: marker.id },
                     "Staging the entry…",
+                    stageBtn,
                   );
                 });
                 code.append(document.createTextNode(" "), stageBtn);
@@ -6063,5 +6335,7 @@ export default {
           });
       });
     }
+    };
+    initNest();
   },
 };
