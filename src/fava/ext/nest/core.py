@@ -9116,7 +9116,16 @@ def soft_reset(repo: Path, commit: str) -> dict:
     current branch, keeping their changes as uncommitted (staged)
     changes -- a git reset --soft to the given commit's parent.
     Local only: if the branch was pushed before, the remote keeps
-    the old history until the branch is pushed again."""
+    the old history until the branch is pushed again.
+
+    Main is allowed for commits origin/main does not have yet:
+    direct-to-main is the normal path, so un-commiting the tip
+    Marvin just landed there is the same operation as on a
+    branch. Pushed main history is never rewritten -- main
+    cannot be force-pushed -- so on main the remote refs are
+    fetched first (a stale origin/main must not make a pushed
+    commit look unpushed) and the commit must still be ahead
+    of origin/main afterwards."""
     if merge_in_progress(repo):
         raise BranchError(
             "a merge is in progress with unresolved conflicts: "
@@ -9124,13 +9133,25 @@ def soft_reset(repo: Path, commit: str) -> dict:
         )
     branch = current_branch(repo)
     if branch == MAIN:
-        raise BranchError("cannot soft reset on main")
+        fetch(repo)
     data = branch_commits(repo)
     idx = next(
         (i for i, c in enumerate(data["commits"]) if c["hash"] == commit),
         None,
     )
     if idx is None:
+        if branch == MAIN and _git(
+            repo,
+            "merge-base",
+            "--is-ancestor",
+            commit,
+            f"origin/{MAIN}",
+            check=False,
+        ).returncode == 0:
+            raise BranchError(
+                "that commit is already pushed on origin/main: "
+                "pushed main history cannot be soft reset"
+            )
         raise BranchError(f"not a commit on this branch: {commit}")
     undone = data["commits"][: idx + 1]
     _git(repo, "reset", "--soft", f"{commit}^")
