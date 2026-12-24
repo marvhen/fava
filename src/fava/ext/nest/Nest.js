@@ -2052,7 +2052,6 @@ export default {
         const addRow = document.createElement("div");
         addRow.className = "bp-todo-config-row";
         addRow.append(addBtn);
-        panel.append(addRow);
         for (const definition of definitions) {
           const row = document.createElement("div");
           row.className = "bp-todo-config-row";
@@ -2111,6 +2110,11 @@ export default {
           );
           panel.append(row);
         }
+        // The Add todo button sits at the bottom of the
+        // list, just before the text boxes for adding
+        // (Marvin, 2026-12-24): showForm appends its form
+        // right after this row.
+        panel.append(addRow);
       };
       const showForm = (initial) => {
         renderList();
