@@ -1986,6 +1986,10 @@ def stash_todos(entry: dict) -> dict:
                     "message": todo.get("message", ""),
                 }
             )
+    # The dropdown is sorted A-Z (Marvin, 2026-12-24),
+    # case-insensitive by name. Badges and the Edit
+    # todos list keep definition order.
+    available.sort(key=lambda d: d["name"].casefold())
     return {
         "todos": todos,
         "available": available,

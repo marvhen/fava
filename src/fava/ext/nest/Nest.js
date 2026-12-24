@@ -2246,18 +2246,19 @@ export default {
                 say(res.error ?? "Removing todo failed.", true);
                 return;
               }
-              // Back to the dropdown, in definition order.
+              // Back to the dropdown, in its A-Z order
+              // (Marvin, 2026-12-24), case-insensitive
+              // by name, matching the server render.
               badge.closest(".bp-todo")?.remove();
               const option = document.createElement("option");
               option.value = todoId;
               option.textContent =
                 definitionOf(todoId).name;
-              const order = definitions.map((d) => d.id);
+              const name = option.textContent.toLowerCase();
               const after = [...select.options].find(
                 (o) =>
                   o.value &&
-                  order.indexOf(o.value) >
-                    order.indexOf(todoId),
+                  o.textContent.toLowerCase() > name,
               );
               select.insertBefore(option, after ?? null);
               paintTodoSummary(container);
