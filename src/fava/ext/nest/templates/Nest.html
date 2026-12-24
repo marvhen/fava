@@ -227,6 +227,24 @@
   .bp-todo-config-form input, .bp-todo-config-form textarea { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; }
   .bp-todo-config-form textarea { resize: vertical; }
   .bp-todo-config-form-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  /* Phone (Marvin, 2026-12-24: "all jumbled together on
+     phone"): the desktop one-line row -- name, description,
+     Edit, Delete -- cannot fit ~375px, so the description
+     squeezed beside the name and the buttons wrapped to
+     wherever they landed, differently per row. Stack it
+     instead: name and Edit/Delete share the first line,
+     the description takes the full width under them, and
+     a rule separates one todo from the next. The form's
+     Save/Cancel split the width. Desktop is unchanged. */
+  @media (max-width: 768px) {
+    .bp-todo-config { padding: 8px; }
+    .bp-todo-config-row { align-items: flex-start; margin: 0; padding: 8px 0; border-top: 1px solid #ddd; }
+    .bp-todo-config-name { flex: 1 1 0; min-width: 0; padding-top: 4px; }
+    .bp-todo-config-desc { order: 3; flex: 1 1 100%; }
+    .bp-todo-config-row .bp-doc-op { flex: 0 0 auto; }
+    .bp-todo-config-form-row .bp-submit,
+    .bp-todo-config-form-row .bp-cancel { flex: 1 1 0; min-width: 0; }
+  }
   .bp-stash .bp-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 0; white-space: normal; }
   .bp-stash .bp-actions a { margin-right: 0; }
   /* A stashed file is one full-width button: the whole row
