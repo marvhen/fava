@@ -801,7 +801,7 @@ def _stash_log_stamp(when=None, seconds: bool = False) -> str:
     # Log entries pass seconds=True: queue order reads
     # these stamps, and minute precision would tie two
     # stashes touched in the same minute (Marvin,
-    # 2026-12-23). Check-message stamps stay minute-only.
+    # 2026-12-23). Todo-note stamps stay minute-only.
     fmt = "%Y-%m-%d %H:%M:%S %Z" if seconds else "%Y-%m-%d %H:%M %Z"
     return when.strftime(fmt)
 
@@ -1501,109 +1501,183 @@ def stash_linked_docs(
                 )
     return linked
 
-# Stash readiness badges (Marvin, 2026-12-17, revised
-# 2026-12-18): after each stash's name, small oval badges
-# say whether the stash looks ready to commit, traffic-
-# signal style, in lifecycle order: bill/alert,
-# receipt/payment, plaid (full words, Marvin 2026-12-18;
-# the bill badge renamed bill/alert and the payment badge
-# renamed receipt/payment 2026-12-19, display labels only
-# -- internal keys stay "bill"/"payment"). Green = complete,
-# yellow = partially completed (slow down), red = not
-# satisfied (stop):
-#   bill green: a bill/invoice/statement/assessment
-#     document (filename marker, or a due phrase such as
-#     "amount due" in the document text); yellow: only an
-#     alert document; red: no bill document.
-#   receipt/payment green: a real receipt/document (former R
-#     badge); yellow: only an alert document; red: no
-#     document.
-#   plaid green: a plaid-n line without [pending] in a
-#     bean block the stash touches; yellow: only [pending]
-#     plaid lines; red: no plaid line.
-# Alert vs receipt is a heuristic (no marker exists in the
-# books): a document counts as an alert when its filename
-# contains "alert" or its bytes carry a known alert-sender
-# marker (Ally/Privacy alert mail). Anything else with a
-# document counts as a receipt, so an alert from an
-# unlisted sender with no "alert" in its filename will
-# show green -- flag for Marvin if that bites. Bill
-# detection is likewise heuristic: a bill whose filename
-# carries none of the markers and whose text has no due
-# phrase (e.g. a scanned bill) shows red until Marvin
-# taps it.
-# Tapping a badge cycles a manual override through every
-# state (Marvin, 2026-12-17; cycle revised 2026-12-19):
-# red -> yellow -> green -> na (does-not-apply, gray
-# with white text) -> back to red. Gray goes to red,
-# not back to auto, so once tapped a badge stays manual
-# and no tap returns it to auto. The cycle is entered
-# at the auto (computed) color's own position: auto red
-# -> yellow, auto yellow -> green, auto green -> na, so
-# every tap visibly changes the badge and green always
-# follows yellow. The
-# override persists per stash NAME (names survive
-# rebuilds) in
-# ~/.branch-review/stash-badge-na.json (the original
-# does-not-apply file; its old {name: ["P"]} list form is
-# read as an na override, and the old P/R keys migrate to
-# plaid/payment). A tap changes a check, so it touches
-# the stash log and sends the stash to the bottom of
-# the revolving-door queue (Marvin, 2026-12-23).
-# Manual vs auto is told apart only by the badge title in
-# the page; no ring/border (Marvin, 2026-12-17). Taps are
-# debounced in the page and land here as one explicit
-# stash_badge_set per badge once clicks go quiet
-# (Marvin, 2026-12-18); stash_badge_cycle remains for a
-# stale page.
-BADGE_NA_PATH = (
+# Stash todos (Marvin, 2026-12-24): checks are gone. A
+# stash carries only the todos Marvin himself added from
+# the flat possible-todos dropdown -- selecting one adds
+# it as a red badge and removes it from that stash's
+# dropdown; tapping the badge removes it again (back to
+# the dropdown). Muse's goal is as few todos from Marvin
+# as possible, and to complete the red ones as soon as
+# possible: she marks a todo green with a message through
+# stash_todo_complete (or leaves it red with a message
+# through stash_todo_set_status when it cannot be done
+# yet). Muse never adds a todo -- the completion setters
+# refuse a todo that is not already on the stash. Below
+# the badges, one message box per stash holds notes and
+# the Send to Muse button (no Save message button; the
+# note is stored, stamped "Sent to Muse <stamp>", when
+# sent). Possible-todo definitions are a flat list
+# (name, description), add/edit/delete in the page, in
+# ~/.branch-review/stash-todos.json; per-stash state in
+# ~/.branch-review/stash-todo-state.json, keyed by stash
+# name like checks were. Marvin adding/removing a todo
+# or sending touches the stash log, sending the stash to
+# the bottom of the queue (Marvin, 2026-12-23); Muse's
+# completions never touch, so her fixes never shuffle
+# his queue. First load migrates the old check files
+# (see _migrate_checks_to_todos); the old files stay on
+# disk as the backup.
+TODOS_CONFIG_PATH = (
+    Path.home() / ".branch-review" / "stash-todos.json"
+)
+TODO_STATE_PATH = (
+    Path.home() / ".branch-review" / "stash-todo-state.json"
+)
+# Pre-todos files, read once by the migration.
+_LEGACY_CHECKS_CONFIG_PATH = (
+    Path.home() / ".branch-review" / "stash-checks.json"
+)
+_LEGACY_CHECK_STATE_PATH = (
+    Path.home() / ".branch-review" / "stash-check-state.json"
+)
+_LEGACY_BADGE_PATH = (
     Path.home() / ".branch-review" / "stash-badge-na.json"
 )
+TODO_NOTE_MAX = 1000
+TODO_MESSAGE_MAX = 500
+# A sent note carries a trailing "Sent to Muse <stamp>"
+# (Marvin, 2026-12-23); the cap counts the typed text.
+TODO_NOTE_STAMP_MAX = len(
+    " Sent to Muse 2026-12-23 04:46 EST"
+)
+_TODO_NOTE_STAMP_RE = re.compile(
+    r"(?:^|\s)(?:Sent to Muse )?"
+    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [A-Z]{2,5}$"
+)
 
-# The check/badge JSON files are read-modify-written by
-# several processes at once (fava serving Marvin's taps,
-# Muse's CLI workers setting her badges/messages). Two
-# writers sharing one ".tmp" name interleaved into a
-# shorter document plus the tail of a longer one --
-# "check state is unreadable" (2026-12-23). So: one
-# cross-process lock around every read-modify-write of
-# these files, and a private temp file per write.
-_check_lock_local = threading.local()
+
+def _strip_todo_note_stamp(note: str) -> str:
+    """A note without its trailing stamp(s), so re-sending
+    a stamped note refreshes the stamp, never stacks."""
+    note = note.strip()
+    while True:
+        stripped = _TODO_NOTE_STAMP_RE.sub("", note).strip()
+        if stripped == note:
+            return note
+        note = stripped
+
+
+_TODO_DEFAULTS = [
+    {
+        "id": "bill",
+        "name": "bill/alert",
+        "description": (
+            "A bill, invoice, or statement document is "
+            "present (not only an alert)."
+        ),
+    },
+    {
+        "id": "payment",
+        "name": "receipt/payment",
+        "description": (
+            "A real receipt or payment document is "
+            "present (not only an alert)."
+        ),
+    },
+    {
+        "id": "plaid",
+        "name": "plaid",
+        "description": (
+            "A posted Plaid line is on the entry (full "
+            "line: date, account, amount, name, id)."
+        ),
+    },
+    {
+        "id": "bean-transaction",
+        "name": "bean transaction",
+        "description": (
+            "A transaction has been correctly added to a "
+            ".bean file."
+        ),
+    },
+    {
+        "id": "posting-amounts-are-aligned",
+        "name": "align",
+        "description": (
+            "Posting amounts on the transaction are "
+            "aligned at the decimal point."
+        ),
+    },
+    {
+        "id": "date",
+        "name": "date",
+        "description": (
+            "The bean transaction date is as close as "
+            "possible to the date the party initiated "
+            "the transaction (usually a document date), "
+            "adjusted only to satisfy balance assertions."
+        ),
+    },
+    {
+        "id": "crop",
+        "name": "crop",
+        "description": (
+            "Crop pictures of receipts taken with a "
+            "camera as best possible to the edge of "
+            "the paper."
+        ),
+    },
+    {
+        "id": "name",
+        "name": "name",
+        "description": (
+            "File is named as "
+            "date_amt_payee_narrative.extension."
+        ),
+    },
+]
+_TODO_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+_TODO_STATUSES = ("red", "green")
+
+# The todo JSON files are read-modify-written by several
+# processes at once (fava serving Marvin's taps, Muse's
+# CLI workers completing todos). Two writers sharing one
+# ".tmp" name interleaved into a shorter document plus
+# the tail of a longer one -- "check state is
+# unreadable" (2026-12-23). So: one cross-process lock
+# around every read-modify-write of these files, and a
+# private temp file per write.
+_todo_lock_local = threading.local()
 
 
 @contextlib.contextmanager
-def _check_files_lock():
-    depth = getattr(_check_lock_local, "depth", 0)
+def _todo_files_lock():
+    depth = getattr(_todo_lock_local, "depth", 0)
     if depth:
-        _check_lock_local.depth = depth + 1
+        _todo_lock_local.depth = depth + 1
         try:
             yield
         finally:
-            _check_lock_local.depth = depth
+            _todo_lock_local.depth = depth
         return
-    lock_path = (
-        Path.home() / ".branch-review" / "stash-checks.lock"
-    )
     # Tests repoint the state path; lock beside it so a
     # test never contends with the live files.
-    lock_path = CHECK_STATE_PATH.with_name(
-        "stash-checks.lock"
-    ) if "CHECK_STATE_PATH" in globals() else lock_path
+    lock_path = TODO_STATE_PATH.with_name("stash-todos.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "a+") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        _check_lock_local.depth = 1
+        _todo_lock_local.depth = 1
         try:
             yield
         finally:
-            _check_lock_local.depth = 0
+            _todo_lock_local.depth = 0
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def _locked(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        with _check_files_lock():
+        with _todo_files_lock():
             return fn(*args, **kwargs)
     return wrapper
 
@@ -1626,506 +1700,22 @@ def _write_json_atomic(path: Path, data) -> None:
             os.unlink(tmp_name)
         raise
 
-_BADGE_KEYS = ("bill", "payment", "plaid")
-# Display labels (Marvin, 2026-12-19): the bill badge
-# reads bill/alert and the payment badge reads
-# receipt/payment; keys (and stored overrides) unchanged.
-_BADGE_LABELS = {
-    "bill": "bill/alert",
-    "payment": "receipt/payment",
-    "plaid": "plaid",
-}
-# Pre-2026-12-18 badge keys, migrated on read (and accepted
-# from a stale page): P was plaid, R was receipt/payment.
-_BADGE_LEGACY_KEYS = {"P": "plaid", "R": "payment"}
-_BADGE_CYCLE = ("red", "yellow", "green", "na")
-_PLAID_META_RE = re.compile(r'^\s+plaid-\d+:\s*"(.*)"\s*$')
-_ALERT_MARKERS = (
-    b"alert.ally.com",
-    b"@alert.",
-    b"privacy.com",
-    b"bank alert",
-    b"transaction notification",
-)
-_doc_text_cache: dict[tuple[str, str], str] = {}
 
-
-def _badge_override_map() -> dict[str, dict[str, str]]:
+def _read_json_salvage(path: Path):
+    """Parsed JSON from a file, salvaging a complete first
+    document with trailing garbage (the 2026-12-23
+    shared-tmp corruption) instead of blanking the page;
+    the next write rewrites it clean. Raises OSError /
+    ValueError when there is nothing readable."""
+    text = path.read_text(errors="replace")
     try:
-        data = json.loads(
-            BADGE_NA_PATH.read_text(errors="replace")
-        )
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    out: dict[str, dict[str, str]] = {}
-    for name, value in data.items():
-        if not isinstance(name, str):
-            continue
-        kept: dict[str, str] = {}
-        if isinstance(value, list):
-            # Original form: letters marked does-not-apply.
-            items = [(letter, "na") for letter in value]
-        elif isinstance(value, dict):
-            items = list(value.items())
-        else:
-            items = []
-        # Legacy P/R keys first, so a current key for the
-        # same badge wins when both are present.
-        for key, state in sorted(
-            items,
-            key=lambda kv: kv[0] in _BADGE_KEYS,
-        ):
-            if not isinstance(key, str):
-                continue
-            badge = _BADGE_LEGACY_KEYS.get(key, key)
-            if badge in _BADGE_KEYS and state in _BADGE_CYCLE:
-                kept[badge] = state
-        if kept:
-            out[name] = kept
-    return out
+        return json.loads(text)
+    except ValueError:
+        parsed, _ = json.JSONDecoder().raw_decode(text)
+        return parsed
 
 
-def _write_badge_override_map(
-    data: dict[str, dict[str, str]],
-) -> None:
-    _write_json_atomic(BADGE_NA_PATH, data)
-
-
-@_locked
-def stash_badge_cycle(
-    name: str,
-    badge: str,
-    base_state: str | None = None,
-    repo: Path | None = None,
-) -> dict:
-    """Advance one badge's manual override to the next
-    state in the tap cycle: red -> yellow -> green ->
-    na -> red (gray wraps to red, never back to auto).
-    Returns the new override (always a state, never
-    None).
-
-    base_state is the badge's computed (auto) color, as
-    shown on the page; the cycle is entered at its
-    position, so auto red -> yellow, auto yellow ->
-    green, auto green -> na. A missing or unrecognized
-    base_state enters at red, so a stale page still
-    works."""
-    badge = _BADGE_LEGACY_KEYS.get(badge, badge)
-    if badge not in _BADGE_KEYS:
-        raise BranchError(f"unknown badge: {badge}")
-    data = _badge_override_map()
-    overrides = data.get(name, {})
-    current = overrides.get(badge)
-    start = current if current is not None else base_state
-    idx = (
-        _BADGE_CYCLE.index(start)
-        if start in _BADGE_CYCLE
-        else -1
-    )
-    nxt = _BADGE_CYCLE[(idx + 1) % len(_BADGE_CYCLE)]
-    overrides[badge] = nxt
-    if overrides:
-        data[name] = overrides
-    else:
-        data.pop(name, None)
-    _write_badge_override_map(data)
-    _sync_check_state_from_badge(name, badge, nxt)
-    if repo is not None:
-        stash_touch(
-            repo,
-            name,
-            f"Check '{_BADGE_LABELS[badge]}' set to {nxt}",
-        )
-    return {
-        "name": name,
-        "badge": badge,
-        "override": nxt,
-        "manual": True,
-    }
-
-
-@_locked
-def stash_badge_set(
-    name: str,
-    badge: str,
-    state: str | None,
-    repo: Path | None = None,
-) -> dict:
-    """Set one badge's manual override to an explicit
-    state (red/yellow/green/na), or clear it back to
-    auto when state is None or "auto".
-
-    The page debounces taps locally (Marvin, 2026-12-18)
-    and sends only the final desired state once clicks
-    go quiet, so this is idempotent where the cycle
-    endpoint is not: a retried or reordered send cannot
-    advance the badge past where Marvin left it. A real
-    change touches the stash (stash log) when ``repo``
-    is given, like a check tap (Marvin, 2026-12-23)."""
-    badge = _BADGE_LEGACY_KEYS.get(badge, badge)
-    if badge not in _BADGE_KEYS:
-        raise BranchError(f"unknown badge: {badge}")
-    if state == "auto":
-        state = None
-    if state is not None and state not in _BADGE_CYCLE:
-        raise BranchError(f"unknown badge state: {state}")
-    data = _badge_override_map()
-    overrides = data.get(name, {})
-    changed = overrides.get(badge) != state
-    if state is None:
-        overrides.pop(badge, None)
-    else:
-        overrides[badge] = state
-    if overrides:
-        data[name] = overrides
-    else:
-        data.pop(name, None)
-    _write_badge_override_map(data)
-    _sync_check_state_from_badge(name, badge, state)
-    if changed and repo is not None:
-        stash_touch(
-            repo,
-            name,
-            f"Check '{_BADGE_LABELS[badge]}' set to "
-            f"{state or 'auto'}",
-        )
-    return {
-        "name": name,
-        "badge": badge,
-        "override": state,
-        "manual": state is not None,
-    }
-
-
-@_locked
-def stash_badge_na_rename(old_name: str, new_name: str) -> None:
-    data = _badge_override_map()
-    if old_name in data and old_name != new_name:
-        data[new_name] = data.pop(old_name)
-        try:
-            _write_badge_override_map(data)
-        except OSError:
-            pass
-
-
-def _doc_flat_text(repo: Path, commit: str, path: str) -> str:
-    """A document's text, alphanumeric-only and lowercased,
-    for marker searches. Mailprint/screenshot PDFs compress
-    their text streams, so decompress those too; PDF text
-    arrives split into TJ fragments ("ema" "il@a" "ler"
-    "t." ...), so compare alphanumeric-only forms of both
-    sides. Cached per (commit, path); "" when unreadable."""
-    key = (commit, path)
-    if key in _doc_text_cache:
-        return _doc_text_cache[key]
-    flat = ""
-    for rev in (commit, f"{commit}^3", "HEAD"):
-        res = subprocess.run(
-            ["git", "-C", str(repo), "show", f"{rev}:{path}"],
-            capture_output=True,
-        )
-        if res.returncode == 0:
-            data = res.stdout.lower()
-            for chunk in res.stdout.split(b"stream"):
-                body = chunk.split(b"endstream")[0].strip(b"\r\n")
-                try:
-                    data += zlib.decompress(body).lower()
-                except zlib.error:
-                    pass
-            flat = re.sub(rb"[^a-z0-9]", b"", data).decode(
-                errors="ignore"
-            )
-            break
-    _doc_text_cache[key] = flat
-    return flat
-
-
-def _flat_marker(marker: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", marker.lower())
-
-
-def _doc_is_alert(repo: Path, commit: str, path: str) -> bool:
-    """Alert-document heuristic (see above)."""
-    if "alert" in Path(path).name.lower():
-        return True
-    flat = _doc_flat_text(repo, commit, path)
-    return any(
-        _flat_marker(m.decode()) in flat
-        for m in _ALERT_MARKERS
-    )
-
-
-_BILL_FILENAME_MARKERS = (
-    "bill",
-    "invoice",
-    "statement",
-    "assessment",
-    "balancedue",
-    "amountdue",
-    "paymentdue",
-)
-_BILL_TEXT_MARKERS = (
-    "amount due",
-    "balance due",
-    "payment due",
-    "total due",
-    "please pay",
-    "pay by",
-    "due date",
-    "billing period",
-)
-
-
-def _doc_is_bill(repo: Path, commit: str, path: str) -> bool:
-    """Bill-document heuristic for the bill badge (see
-    above): a filename marker, or a due phrase in the
-    document text."""
-    name = re.sub(
-        r"[^a-z0-9]", "", Path(path).name.lower()
-    )
-    if any(marker in name for marker in _BILL_FILENAME_MARKERS):
-        return True
-    flat = _doc_flat_text(repo, commit, path)
-    return any(
-        _flat_marker(marker) in flat
-        for marker in _BILL_TEXT_MARKERS
-    )
-
-
-def stash_badges(
-    repo: Path,
-    entry: dict,
-    files: list[dict],
-    linked_docs: list[dict],
-) -> list[dict]:
-    """The bill/alert, receipt/payment and plaid badges.
-
-    Each badge's state is its manual override when Marvin
-    tapped one in (red/yellow/green/na), else the computed
-    traffic color; base_state keeps the computed color so
-    the page can show it again when the cycle returns to
-    auto, and manual says whether an override is in force.
-    """
-    plaid_level = 0  # 0 none, 1 pending only, 2 posted
-    doc_paths: list[str] = []
-    for f in files:
-        if not f["path"].endswith(".bean") and f["status"] != "D":
-            doc_paths.append(f["path"])
-    doc_paths += [d["path"] for d in linked_docs]
-    in_stash = {f["path"] for f in files}
-    in_stash |= {
-        f["path"][2:]
-        for f in files
-        if f["path"].startswith("t/f/")
-    }
-    commit = entry["commit"]
-    for f in files:
-        bean_path = f["path"]
-        if not bean_path.endswith(".bean") or f["status"] == "D":
-            continue
-        text = _rev_text(repo, commit, bean_path)
-        if text is None and f["status"] == "U":
-            text = _rev_text(repo, f"{commit}^3", bean_path)
-        if not text:
-            continue
-        base_path = bean_path
-        if f["status"][:1] in ("R", "C"):
-            out = _git(
-                repo, "diff", "--name-status", "-M",
-                f"{commit}^1", commit, "--", bean_path,
-            ).stdout
-            for line in out.splitlines():
-                parts = line.split("\t")
-                if len(parts) == 3 and parts[2] == bean_path:
-                    base_path = parts[1]
-        base = (
-            None
-            if f["status"] in ("A", "U")
-            else _rev_text(repo, f"{commit}^1", base_path)
-        )
-        untouched: dict[tuple[str, bool], int] = {}
-        if base is not None:
-            for b in _split_blocks(base):
-                key = (b["text"], b["eol"])
-                untouched[key] = untouched.get(key, 0) + 1
-        for block in _split_blocks(text):
-            key = (block["text"], block["eol"])
-            if untouched.get(key):
-                untouched[key] -= 1
-                continue
-            summary = _block_summary(block["text"])
-            for line in block["text"].split("\n"):
-                m = _PLAID_META_RE.match(line)
-                if m:
-                    level = (
-                        1 if "[pending]" in m.group(1) else 2
-                    )
-                    plaid_level = max(plaid_level, level)
-                d = _DOC_META_RE.match(line)
-                if d and d.group(3).strip():
-                    path = _resolve_doc_value(
-                        bean_path, summary["payee"], d.group(3)
-                    )
-                    if path and (
-                        path in in_stash
-                        or _committed_at_head(repo, path)
-                    ):
-                        doc_paths.append(path)
-    # bill: green when any document is a bill/invoice/
-    # statement, yellow when the only documents are alerts,
-    # red otherwise. receipt/payment (former R): green when any
-    # document is a real receipt, yellow when documents
-    # exist but every one is an alert, red when none.
-    bill_level = 0
-    receipt_level = 0
-    for path in dict.fromkeys(doc_paths):
-        # A t/ preview copy stands for the file under f/.
-        real = path[2:] if path.startswith("t/f/") else path
-        alert = _doc_is_alert(repo, commit, path) or (
-            real != path
-            and _doc_is_alert(repo, commit, real)
-        )
-        if alert:
-            bill_level = max(bill_level, 1)
-            receipt_level = max(receipt_level, 1)
-        else:
-            receipt_level = 2
-        if _doc_is_bill(repo, commit, path) or (
-            real != path
-            and _doc_is_bill(repo, commit, real)
-        ):
-            bill_level = 2
-    overrides = _badge_override_map().get(entry["name"], {})
-    states = {0: "red", 1: "yellow", 2: "green"}
-
-    def badge(key: str, level: int) -> dict:
-        base_state = states[level]
-        override = overrides.get(key)
-        return {
-            "key": key,
-            "label": _BADGE_LABELS[key],
-            "state": override or base_state,
-            "base_state": base_state,
-            "manual": override is not None,
-            "satisfied": level == 2,
-        }
-
-    return [
-        badge("bill", bill_level),
-        badge("payment", receipt_level),
-        badge("plaid", plaid_level),
-    ]
-
-
-# Stash checks (Marvin, 2026-12-21): the stash card's
-# message list is replaced by a hierarchical checklist.
-# Check DEFINITIONS are global -- one configured tree
-# (name, description, parent) applied to every stash --
-# while each stash keeps its own status and short message
-# (<= 200 characters) per leaf check, keyed by stash name
-# like the badge overrides were. The three readiness
-# badges became auto leaf checks under a "ready" parent;
-# their computed state still comes from stash_badges
-# above, and a manual status on one is the old badge
-# override (mirrored to the legacy badge file so a stale
-# page keeps working). A parent check has no status or
-# message of its own: its badge aggregates its immediate
-# children -- all n/a -> n/a (gray), all non-n/a green ->
-# green, all non-n/a red -> red, anything else (any
-# mixture, or all yellow) -> yellow. A manual leaf with
-# no status set is red (not satisfied). Definitions live
-# in ~/.branch-review/stash-checks.json (absent = the
-# defaults below, so deleting every check sticks: an
-# existing empty list is respected); per-stash state in
-# ~/.branch-review/stash-check-state.json. Marvin
-# changing a check (tap, Save message, Send to Muse)
-# touches the stash log, sending the stash to the
-# bottom of the queue (Marvin, 2026-12-23); Muse's
-# programmatic status/message sets do not.
-CHECKS_CONFIG_PATH = (
-    Path.home() / ".branch-review" / "stash-checks.json"
-)
-CHECK_STATE_PATH = (
-    Path.home() / ".branch-review" / "stash-check-state.json"
-)
-CHECK_MESSAGE_MAX = 200
-# A check message saved from the page carries a trailing
-# date/time stamp (Marvin, 2026-12-23), in the stash log's
-# format ("2026-12-23 04:46 EST", America/New_York):
-# "Save message" appends just the stamp, "Send to Muse"
-# appends "Sent to Muse <stamp>". The 200 cap applies to
-# the typed text; the stamp rides on top of it, so a stored
-# message may run this much longer.
-CHECK_MESSAGE_STAMP_MAX = len(
-    " Sent to Muse 2026-12-23 04:46 EST"
-)
-_CHECK_MESSAGE_STAMP_RE = re.compile(
-    r"(?:^|\s)(?:Sent to Muse )?"
-    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [A-Z]{2,5}$"
-)
-
-
-def _strip_check_message_stamp(message: str) -> str:
-    """A check message without its trailing stamp(s), so
-    re-saving a stamped message refreshes the stamp instead
-    of stacking another one."""
-    message = message.strip()
-    while True:
-        stripped = _CHECK_MESSAGE_STAMP_RE.sub(
-            "", message
-        ).strip()
-        if stripped == message:
-            return message
-        message = stripped
-_CHECK_DEFAULTS = [
-    {
-        "id": "ready",
-        "name": "ready",
-        "description": "Overall stash readiness",
-        "parent_id": None,
-        "auto": None,
-    },
-    {
-        "id": "bill",
-        "name": "bill/alert",
-        "description": (
-            "Green: a bill, invoice, or statement document "
-            "is present. Yellow: only an alert. Red: neither."
-        ),
-        "parent_id": "ready",
-        "auto": "bill",
-    },
-    {
-        "id": "payment",
-        "name": "receipt/payment",
-        "description": (
-            "Green: a real receipt or payment document is "
-            "present. Yellow: only an alert. Red: no document."
-        ),
-        "parent_id": "ready",
-        "auto": "payment",
-    },
-    {
-        "id": "plaid",
-        "name": "plaid",
-        "description": (
-            "Green: a posted Plaid line is on the entry. "
-            "Yellow: pending only. Red: no Plaid line."
-        ),
-        "parent_id": "ready",
-        "auto": "plaid",
-    },
-]
-_CHECK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-
-
-def _clean_check_definitions(raw) -> list[dict]:
-    """Definitions from parsed JSON, keeping only well-formed
-    entries: unique ids, non-empty names, parents that exist
-    (a missing/self/cyclic parent becomes top-level rather
-    than breaking the page)."""
+def _clean_todo_definitions(raw) -> list[dict]:
     if not isinstance(raw, list):
         return []
     out: list[dict] = []
@@ -2133,302 +1723,311 @@ def _clean_check_definitions(raw) -> list[dict]:
     for item in raw:
         if not isinstance(item, dict):
             continue
-        check_id = str(item.get("id") or "")
+        todo_id = str(item.get("id") or "")
         name = str(item.get("name") or "").strip()
         if (
-            not _CHECK_ID_RE.match(check_id)
-            or check_id in seen
+            not _TODO_ID_RE.match(todo_id)
+            or todo_id in seen
             or not name
         ):
             continue
-        seen.add(check_id)
-        parent_id = item.get("parent_id")
-        parent_id = (
-            str(parent_id)
-            if isinstance(parent_id, str) and parent_id
-            else None
-        )
-        auto = item.get("auto")
+        seen.add(todo_id)
         out.append(
             {
-                "id": check_id,
+                "id": todo_id,
                 "name": name,
                 "description": str(
                     item.get("description") or ""
                 ).strip(),
-                "parent_id": parent_id,
-                "auto": auto if auto in _BADGE_KEYS else None,
             }
         )
-    by_id = {d["id"]: d for d in out}
-    for definition in out:
-        parent_id = definition["parent_id"]
-        if parent_id == definition["id"] or (
-            parent_id is not None and parent_id not in by_id
-        ):
-            definition["parent_id"] = None
-    # Break cycles deterministically: walking up from a node
-    # that revisits a node detaches the starting node.
-    for definition in out:
-        chain = {definition["id"]}
-        cursor = definition["parent_id"]
-        while cursor is not None:
-            if cursor in chain:
-                definition["parent_id"] = None
-                break
-            chain.add(cursor)
-            cursor = by_id[cursor]["parent_id"]
     return out
 
 
-def _load_check_definitions(strict: bool = False) -> list[dict]:
-    if not CHECKS_CONFIG_PATH.is_file():
-        return [dict(d) for d in _CHECK_DEFAULTS]
-    try:
-        data = json.loads(
-            CHECKS_CONFIG_PATH.read_text(errors="replace")
-        )
-    except (OSError, ValueError) as err:
-        if strict:
-            raise BranchError(
-                f"check config is unreadable: {CHECKS_CONFIG_PATH}"
-            ) from err
-        return [dict(d) for d in _CHECK_DEFAULTS]
-    raw = data.get("checks") if isinstance(data, dict) else data
-    return _clean_check_definitions(raw)
-
-
-def stash_check_definitions() -> list[dict]:
-    """The configured check tree, flat, in display order
-    (siblings keep list order)."""
-    return _load_check_definitions()
-
-
-def _check_children_map(
-    definitions: list[dict],
-) -> dict[str | None, list[dict]]:
-    children: dict[str | None, list[dict]] = {}
-    for definition in definitions:
-        children.setdefault(definition["parent_id"], []).append(
-            definition
-        )
-    return children
-
-
-def _clean_check_state(raw) -> dict[str, dict[str, dict]]:
+def _clean_todo_state(raw) -> dict[str, dict]:
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, dict[str, dict]] = {}
-    for name, per_check in raw.items():
+    out: dict[str, dict] = {}
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not isinstance(
+            entry, dict
+        ):
+            continue
+        todos: dict[str, dict] = {}
+        raw_todos = entry.get("todos")
+        if isinstance(raw_todos, dict):
+            for todo_id, todo in raw_todos.items():
+                if not isinstance(todo_id, str) or not isinstance(
+                    todo, dict
+                ):
+                    continue
+                status = todo.get("status")
+                if status not in _TODO_STATUSES:
+                    continue
+                clean: dict = {"status": status}
+                message = todo.get("message")
+                if isinstance(message, str) and message.strip():
+                    clean["message"] = message.strip()[
+                        :TODO_MESSAGE_MAX
+                    ]
+                todos[todo_id] = clean
+        clean_entry: dict = {}
+        if todos:
+            clean_entry["todos"] = todos
+        note = entry.get("note")
+        if isinstance(note, str) and note.strip():
+            clean_entry["note"] = note.strip()[
+                : TODO_NOTE_MAX + TODO_NOTE_STAMP_MAX
+            ]
+        notes = entry.get("notes")
+        if isinstance(notes, list):
+            kept = [
+                str(n).strip()[:TODO_MESSAGE_MAX + 100]
+                for n in notes
+                if isinstance(n, str) and n.strip()
+            ]
+            if kept:
+                clean_entry["notes"] = kept
+        if clean_entry:
+            out[name] = clean_entry
+    return out
+
+
+def _migrate_checks_to_todos() -> None:
+    """One-time migration from stash checks (Marvin,
+    2026-12-24), run under the lock on first load when
+    neither todo file exists yet. Definitions: the old
+    check tree flattened -- every check except the
+    "ready" parent becomes a possible todo, keeping its
+    id/name/description. Per stash: a check Marvin left
+    red/yellow, or Muse left red/yellow that Marvin had
+    not marked green/n/a, becomes a red todo with its
+    message; green/n/a checks drop. Messages on checks
+    that do not become todos are kept as legacy notes
+    under the badges, so nothing Marvin or Muse wrote
+    is lost from the page. The old files are copied to
+    *.bak-20261224 and left in place. Implicit auto
+    red/yellow (never tapped) does not become a todo:
+    todos are only added by Marvin."""
+    if TODOS_CONFIG_PATH.is_file() or TODO_STATE_PATH.is_file():
+        return
+    legacy_defs = None
+    legacy_state: dict = {}
+    for path in (
+        _LEGACY_CHECKS_CONFIG_PATH,
+        _LEGACY_CHECK_STATE_PATH,
+        _LEGACY_BADGE_PATH,
+    ):
+        if path.is_file():
+            with contextlib.suppress(OSError):
+                backup = path.with_name(
+                    path.name + ".bak-20261224"
+                )
+                if not backup.is_file():
+                    backup.write_bytes(path.read_bytes())
+    if _LEGACY_CHECKS_CONFIG_PATH.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            data = _read_json_salvage(
+                _LEGACY_CHECKS_CONFIG_PATH
+            )
+            raw = (
+                data.get("checks")
+                if isinstance(data, dict)
+                else data
+            )
+            if isinstance(raw, list):
+                legacy_defs = [
+                    d for d in raw if isinstance(d, dict)
+                ]
+    if legacy_defs is None:
+        definitions = [dict(d) for d in _TODO_DEFAULTS]
+    else:
+        definitions = _clean_todo_definitions(
+            [d for d in legacy_defs if d.get("id") != "ready"]
+        )
+    if _LEGACY_CHECK_STATE_PATH.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            parsed = _read_json_salvage(
+                _LEGACY_CHECK_STATE_PATH
+            )
+            if isinstance(parsed, dict):
+                legacy_state = parsed
+    # Legacy badge overrides were Marvin's status on the
+    # auto checks, mirrored into check state; fold in any
+    # the state file lacks.
+    if _LEGACY_BADGE_PATH.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            badges = _read_json_salvage(_LEGACY_BADGE_PATH)
+            if isinstance(badges, dict):
+                for name, overrides in badges.items():
+                    if not isinstance(overrides, dict):
+                        continue
+                    per = legacy_state.setdefault(name, {})
+                    if not isinstance(per, dict):
+                        continue
+                    for badge, state in overrides.items():
+                        per.setdefault(
+                            badge, {"status": state}
+                        )
+    names = {d["id"]: d["name"] for d in definitions}
+    state: dict[str, dict] = {}
+    for name, per_check in legacy_state.items():
         if not isinstance(name, str) or not isinstance(
             per_check, dict
         ):
             continue
-        kept: dict[str, dict] = {}
+        todos: dict[str, dict] = {}
+        notes: list[str] = []
         for check_id, entry in per_check.items():
-            if not isinstance(check_id, str) or not isinstance(
+            if check_id not in names or not isinstance(
                 entry, dict
             ):
                 continue
-            clean: dict = {}
-            status = entry.get("status")
-            if status in _BADGE_CYCLE:
-                clean["status"] = status
-            muse_status = entry.get("muse_status")
-            if muse_status in _BADGE_CYCLE:
-                clean["muse_status"] = muse_status
+            marvin = entry.get("status")
+            muse = entry.get("muse_status")
             message = entry.get("message")
-            if isinstance(message, str) and message.strip():
-                clean["message"] = message.strip()[
-                    : CHECK_MESSAGE_MAX
-                    + CHECK_MESSAGE_STAMP_MAX
-                ]
-            if clean:
-                kept[check_id] = clean
-        if kept:
-            out[name] = kept
-    return out
-
-
-def _load_check_state(strict: bool = False) -> dict:
-    """Per-stash check state, with legacy badge overrides
-    folded in for auto checks that have no state entry yet
-    (the migration path from the badge file)."""
-    data: dict = {}
-    if CHECK_STATE_PATH.is_file():
-        try:
-            text = CHECK_STATE_PATH.read_text(
-                errors="replace"
+            message = (
+                message.strip()
+                if isinstance(message, str)
+                else ""
             )
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                # Salvage a complete first document with
-                # trailing garbage (the 2026-12-23 shared-
-                # tmp corruption) instead of blanking the
-                # page; the next write rewrites it clean.
-                parsed, _ = json.JSONDecoder().raw_decode(
-                    text
+            open_todo = marvin in ("red", "yellow") or (
+                muse in ("red", "yellow")
+                and marvin not in ("green", "na")
+            )
+            if open_todo:
+                todo: dict = {"status": "red"}
+                if message:
+                    todo["message"] = message[:TODO_MESSAGE_MAX]
+                todos[check_id] = todo
+            elif message:
+                notes.append(
+                    f"{names[check_id]}: {message}"
                 )
-            data = _clean_check_state(parsed)
-        except (OSError, ValueError) as err:
-            if strict:
-                raise BranchError(
-                    f"check state is unreadable: {CHECK_STATE_PATH}"
-                ) from err
-            data = {}
-    for name, overrides in _badge_override_map().items():
-        per_check = data.setdefault(name, {})
-        for badge, state in overrides.items():
-            per_check.setdefault(badge, {"status": state})
-    return {
-        name: per_check
-        for name, per_check in data.items()
-        if per_check
-    }
-
-
-def _write_check_state(data: dict) -> None:
+        clean_entry: dict = {}
+        if todos:
+            clean_entry["todos"] = todos
+        if notes:
+            clean_entry["notes"] = notes
+        if clean_entry:
+            state[name] = clean_entry
     _write_json_atomic(
-        CHECK_STATE_PATH,
-        {
-            name: per_check
-            for name, per_check in data.items()
-            if per_check
-        },
+        TODOS_CONFIG_PATH, {"todos": definitions}
+    )
+    _write_json_atomic(TODO_STATE_PATH, state)
+
+
+def _load_todo_definitions(
+    strict: bool = False,
+) -> list[dict]:
+    with _todo_files_lock():
+        _migrate_checks_to_todos()
+    if not TODOS_CONFIG_PATH.is_file():
+        return [dict(d) for d in _TODO_DEFAULTS]
+    try:
+        data = _read_json_salvage(TODOS_CONFIG_PATH)
+    except (OSError, ValueError) as err:
+        if strict:
+            raise BranchError(
+                f"todo config is unreadable: {TODOS_CONFIG_PATH}"
+            ) from err
+        return [dict(d) for d in _TODO_DEFAULTS]
+    raw = data.get("todos") if isinstance(data, dict) else data
+    return _clean_todo_definitions(raw)
+
+
+def stash_todo_definitions() -> list[dict]:
+    """The flat possible-todos list, in display order."""
+    return _load_todo_definitions()
+
+
+def _load_todo_state(strict: bool = False) -> dict:
+    with _todo_files_lock():
+        _migrate_checks_to_todos()
+    if not TODO_STATE_PATH.is_file():
+        return {}
+    try:
+        parsed = _read_json_salvage(TODO_STATE_PATH)
+    except (OSError, ValueError) as err:
+        if strict:
+            raise BranchError(
+                f"todo state is unreadable: {TODO_STATE_PATH}"
+            ) from err
+        return {}
+    return _clean_todo_state(parsed)
+
+
+def _write_todo_state(data: dict) -> None:
+    _write_json_atomic(
+        TODO_STATE_PATH,
+        {name: entry for name, entry in data.items() if entry},
     )
 
 
-def stash_check_aggregate(states: list[str]) -> str:
-    """A parent check's status from its immediate children:
-    all n/a -> na; all non-n/a green -> green; all non-n/a
-    red -> red; any other mixture (or all yellow) -> yellow."""
-    live = [s for s in states if s != "na"]
-    if not live:
-        return "na"
-    if all(s == "green" for s in live):
-        return "green"
-    if all(s == "red" for s in live):
-        return "red"
-    return "yellow"
-
-
-def stash_checks(
-    repo: Path,
-    entry: dict,
-    files: list[dict],
-    linked_docs: list[dict],
-) -> list[dict]:
-    """The check tree for one stash: roots with nested
-    children, each carrying two effective states -- Marvin's
-    (``state``) and Muse's (``muse_state``). Each is set
-    only by its owner: Marvin taps his badge, Muse sets
-    hers through stash_check_set_muse_status. Auto leaves
-    default to their computed badge state (an owner's
-    override wins for that owner); manual leaves default
-    red; parents aggregate per owner. Marvin's all green
-    means the stash is ready to apply and commit."""
-    definitions = stash_check_definitions()
-    children = _check_children_map(definitions)
-    state = _load_check_state().get(entry["name"], {})
-    auto_badges = {
-        badge["key"]: badge
-        for badge in stash_badges(repo, entry, files, linked_docs)
+def stash_todos(entry: dict) -> dict:
+    """One stash's todos for the page: the badges Marvin
+    added (red until Muse completes them green), the
+    possible todos still in his dropdown, the note box
+    text, and legacy notes migrated from checks."""
+    definitions = stash_todo_definitions()
+    saved = _load_todo_state().get(entry["name"], {})
+    saved_todos = saved.get("todos", {})
+    todos = []
+    available = []
+    for definition in definitions:
+        todo = saved_todos.get(definition["id"])
+        if todo is None:
+            available.append(definition)
+        else:
+            todos.append(
+                {
+                    **definition,
+                    "status": todo["status"],
+                    "message": todo.get("message", ""),
+                }
+            )
+    return {
+        "todos": todos,
+        "available": available,
+        "note": saved.get("note", ""),
+        "notes": saved.get("notes", []),
+        "red_count": sum(
+            1 for t in todos if t["status"] == "red"
+        ),
+        "green_count": sum(
+            1 for t in todos if t["status"] == "green"
+        ),
     }
 
-    def build(definition: dict, depth: int) -> dict:
-        kids = [
-            build(child, depth + 1)
-            for child in children.get(definition["id"], [])
-        ]
-        saved = state.get(definition["id"], {})
-        node = {
-            "id": definition["id"],
-            "name": definition["name"],
-            "description": definition["description"],
-            "parent_id": definition["parent_id"],
-            "auto": definition["auto"],
-            "depth": depth,
-            "children": kids,
-            "is_parent": bool(kids),
-            "message": "",
-            "manual": False,
-            "muse_manual": False,
-        }
-        if kids:
-            node["state"] = stash_check_aggregate(
-                [kid["state"] for kid in kids]
-            )
-            node["muse_state"] = stash_check_aggregate(
-                [kid["muse_state"] for kid in kids]
-            )
-            node["base_state"] = node["state"]
-            return node
-        node["message"] = saved.get("message", "")
-        override = saved.get("status")
-        if definition["auto"] in auto_badges:
-            badge = auto_badges[definition["auto"]]
-            node["base_state"] = badge["base_state"]
-            if override is None and badge["manual"]:
-                override = badge["state"]
-        else:
-            node["base_state"] = "red"
-        node["manual"] = override is not None
-        node["state"] = override or node["base_state"]
-        muse_override = saved.get("muse_status")
-        node["muse_manual"] = muse_override is not None
-        node["muse_state"] = muse_override or node["base_state"]
-        return node
 
-    return [build(root, 0) for root in children.get(None, [])]
-
-
-def _check_definition_or_raise(
-    definitions: list[dict], check_id: str
+def _todo_definition_or_raise(
+    definitions: list[dict], todo_id: str
 ) -> dict:
     for definition in definitions:
-        if definition["id"] == check_id:
+        if definition["id"] == todo_id:
             return definition
-    raise BranchError(f"unknown check: {check_id}")
+    raise BranchError(f"unknown todo: {todo_id}")
 
 
-def _validate_check_fields(
-    definitions: list[dict],
-    name: str,
-    description: str,
-    parent_id: str | None,
-    exclude_id: str | None = None,
-) -> tuple[str, str, str | None]:
+def _validate_todo_fields(
+    name: str, description: str
+) -> tuple[str, str]:
     name = name.strip()
     description = description.strip()
     if not name:
-        raise BranchError("a check name is required")
+        raise BranchError("a todo name is required")
     if len(name) > 80:
-        raise BranchError("check name is over 80 characters")
+        raise BranchError("todo name is over 80 characters")
     if len(description) > 500:
         raise BranchError(
-            "check description is over 500 characters"
+            "todo description is over 500 characters"
         )
-    parent_id = parent_id or None
-    if parent_id is not None:
-        _check_definition_or_raise(definitions, parent_id)
-        if parent_id == exclude_id:
-            raise BranchError("a check cannot be its own parent")
-        # The new parent must not sit under the check itself.
-        by_id = {d["id"]: d for d in definitions}
-        cursor: str | None = parent_id
-        while cursor is not None:
-            if cursor == exclude_id:
-                raise BranchError(
-                    "a check cannot move under its own child"
-                )
-            cursor = by_id[cursor]["parent_id"]
-    return name, description, parent_id
+    return name, description
 
 
-def _new_check_id(definitions: list[dict], name: str) -> str:
+def _new_todo_id(definitions: list[dict], name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    base = base[:48].strip("-") or "check"
+    base = base[:48].strip("-") or "todo"
     taken = {d["id"] for d in definitions}
     candidate = base
     suffix = 2
@@ -2439,314 +2038,272 @@ def _new_check_id(definitions: list[dict], name: str) -> str:
 
 
 @_locked
-def stash_check_add(
-    name: str, description: str, parent_id: str | None
+def stash_todo_definition_add(
+    name: str, description: str
 ) -> dict:
-    definitions = _load_check_definitions(strict=True)
-    name, description, parent_id = _validate_check_fields(
-        definitions, name, description, parent_id
-    )
+    definitions = _load_todo_definitions(strict=True)
+    name, description = _validate_todo_fields(name, description)
     definition = {
-        "id": _new_check_id(definitions, name),
+        "id": _new_todo_id(definitions, name),
         "name": name,
         "description": description,
-        "parent_id": parent_id,
-        "auto": None,
     }
     definitions.append(definition)
     _write_json_atomic(
-        CHECKS_CONFIG_PATH, {"checks": definitions}
+        TODOS_CONFIG_PATH, {"todos": definitions}
     )
-    return {"check": definition, "checks": definitions}
+    return {"todo": definition, "todos": definitions}
 
 
 @_locked
-def stash_check_edit(
-    check_id: str,
-    name: str,
-    description: str,
-    parent_id: str | None,
+def stash_todo_definition_edit(
+    todo_id: str, name: str, description: str
 ) -> dict:
-    definitions = _load_check_definitions(strict=True)
-    definition = _check_definition_or_raise(definitions, check_id)
-    name, description, parent_id = _validate_check_fields(
-        definitions, name, description, parent_id, check_id
-    )
+    definitions = _load_todo_definitions(strict=True)
+    definition = _todo_definition_or_raise(definitions, todo_id)
+    name, description = _validate_todo_fields(name, description)
     definition["name"] = name
     definition["description"] = description
-    definition["parent_id"] = parent_id
     _write_json_atomic(
-        CHECKS_CONFIG_PATH, {"checks": definitions}
+        TODOS_CONFIG_PATH, {"todos": definitions}
     )
-    return {"check": definition, "checks": definitions}
+    return {"todo": definition, "todos": definitions}
 
 
 @_locked
-def stash_check_delete(check_id: str) -> dict:
-    """Delete one check definition. Its children move up to
-    its parent (their state and messages survive); the
-    deleted check's per-stash state goes with it."""
-    definitions = _load_check_definitions(strict=True)
-    definition = _check_definition_or_raise(definitions, check_id)
-    for child in definitions:
-        if child["parent_id"] == check_id:
-            child["parent_id"] = definition["parent_id"]
+def stash_todo_definition_delete(todo_id: str) -> dict:
+    """Delete one possible todo; it leaves every stash's
+    badges with it."""
+    definitions = _load_todo_definitions(strict=True)
+    _todo_definition_or_raise(definitions, todo_id)
     definitions = [
-        d for d in definitions if d["id"] != check_id
+        d for d in definitions if d["id"] != todo_id
     ]
     _write_json_atomic(
-        CHECKS_CONFIG_PATH, {"checks": definitions}
+        TODOS_CONFIG_PATH, {"todos": definitions}
     )
-    state = _load_check_state(strict=True)
+    state = _load_todo_state(strict=True)
     changed = False
-    for per_check in state.values():
-        if per_check.pop(check_id, None) is not None:
+    for entry in state.values():
+        if entry.get("todos", {}).pop(todo_id, None) is not None:
             changed = True
+            if not entry["todos"]:
+                entry.pop("todos")
     if changed:
-        _write_check_state(state)
-    if definition["auto"] in _BADGE_KEYS:
-        legacy = _badge_override_map()
-        legacy_changed = False
-        for overrides in legacy.values():
-            if (
-                overrides.pop(definition["auto"], None)
-                is not None
-            ):
-                legacy_changed = True
-        if legacy_changed:
-            _write_badge_override_map(
-                {
-                    name: overrides
-                    for name, overrides in legacy.items()
-                    if overrides
-                }
-            )
-    return {"deleted": check_id, "checks": definitions}
-
-
-def _leaf_check_or_raise(check_id: str) -> dict:
-    definitions = _load_check_definitions(strict=True)
-    definition = _check_definition_or_raise(definitions, check_id)
-    if any(d["parent_id"] == check_id for d in definitions):
-        raise BranchError(
-            "a parent check's status comes from its children"
-        )
-    return definition
+        _write_todo_state(state)
+    return {"deleted": todo_id, "todos": definitions}
 
 
 @_locked
-def stash_check_set_status(
+def stash_todo_add(
     name: str,
-    check_id: str,
-    status: str | None,
-    who: str = "marvin",
+    todo_id: str,
     repo: Path | None = None,
 ) -> dict:
-    """Set one owner's status on one leaf check for one
-    stash (red/yellow/green/na), or clear it to
-    auto/default when status is None or "auto". ``who`` is
-    "marvin" (the page's badge taps) or "muse" (Muse's own
-    badge; Muse never changes Marvin's status, and the
-    page never changes Muse's). Marvin's auto-check
-    overrides mirror to the legacy badge file. When
-    ``repo`` is given and Marvin's status actually
-    changes, the stash is touched (stash log), sending
-    it to the bottom of the queue (Marvin, 2026-12-23);
-    Muse's sets never touch."""
-    if who not in ("marvin", "muse"):
-        raise BranchError(f"unknown check owner: {who}")
-    key = "status" if who == "marvin" else "muse_status"
-    definition = _leaf_check_or_raise(check_id)
-    if status == "auto":
-        status = None
-    if status is not None and status not in _BADGE_CYCLE:
-        raise BranchError(f"unknown check status: {status}")
-    state = _load_check_state(strict=True)
-    per_check = state.setdefault(name, {})
-    entry = per_check.setdefault(check_id, {})
-    changed = entry.get(key) != status
-    if status is None:
-        entry.pop(key, None)
-    else:
-        entry[key] = status
-    if not entry:
-        per_check.pop(check_id, None)
-    _write_check_state(state)
-    if who == "marvin" and definition["auto"] in _BADGE_KEYS:
-        legacy = _badge_override_map()
-        overrides = legacy.setdefault(name, {})
-        if status is None:
-            overrides.pop(definition["auto"], None)
-        else:
-            overrides[definition["auto"]] = status
-        _write_badge_override_map(
-            {
-                stash: kept
-                for stash, kept in legacy.items()
-                if kept
-            }
-        )
-    if changed and who == "marvin" and repo is not None:
+    """Marvin adds a todo to a stash from the dropdown:
+    it lands as a red badge. Touches the stash (queue
+    bottom) when ``repo`` is given. Adding one already
+    on the stash is a no-op."""
+    definition = _todo_definition_or_raise(
+        _load_todo_definitions(strict=True), todo_id
+    )
+    state = _load_todo_state(strict=True)
+    entry = state.setdefault(name, {})
+    todos = entry.setdefault("todos", {})
+    if todo_id in todos:
+        return {
+            "name": name,
+            "todo_id": todo_id,
+            "status": todos[todo_id]["status"],
+            "added": False,
+        }
+    todos[todo_id] = {"status": "red"}
+    _write_todo_state(state)
+    if repo is not None:
         stash_touch(
-            repo,
-            name,
-            f"Check '{definition['name']}' set to "
-            f"{status or 'auto'}",
+            repo, name, f"Todo '{definition['name']}' added"
         )
     return {
         "name": name,
-        "check_id": check_id,
-        "who": who,
-        "override": status,
-        "manual": status is not None,
-        "message": entry.get("message", ""),
+        "todo_id": todo_id,
+        "status": "red",
+        "added": True,
     }
 
 
-def stash_check_set_muse_status(
-    name: str, check_id: str, status: str | None
+@_locked
+def stash_todo_remove(
+    name: str,
+    todo_id: str,
+    repo: Path | None = None,
 ) -> dict:
-    """Set Muse's status on one leaf check for one stash.
-    This is the only status Muse changes; Marvin's badge
-    is his alone, and his all-green is what makes a stash
-    ready to apply and commit."""
-    return stash_check_set_status(name, check_id, status, who="muse")
+    """Marvin taps a todo badge: it leaves the stash and
+    returns to the dropdown. Touches the stash (queue
+    bottom) when ``repo`` is given."""
+    definition = _todo_definition_or_raise(
+        _load_todo_definitions(strict=True), todo_id
+    )
+    state = _load_todo_state(strict=True)
+    entry = state.get(name, {})
+    removed = entry.get("todos", {}).pop(todo_id, None)
+    if removed is None:
+        return {
+            "name": name,
+            "todo_id": todo_id,
+            "removed": False,
+        }
+    if not entry.get("todos"):
+        entry.pop("todos", None)
+    if not entry:
+        state.pop(name, None)
+    _write_todo_state(state)
+    if repo is not None:
+        stash_touch(
+            repo, name, f"Todo '{definition['name']}' removed"
+        )
+    return {"name": name, "todo_id": todo_id, "removed": True}
 
 
 @_locked
-def stash_check_set_message(
+def stash_todo_set_status(
     name: str,
-    check_id: str,
-    message: str,
+    todo_id: str,
+    status: str,
+    message: str | None = None,
+) -> dict:
+    """Muse's setter for a todo Marvin added: green when
+    completed, red with a message when it cannot be done
+    yet. Refuses a todo not on the stash -- todos are
+    only added by Marvin, never by Muse. Never touches
+    the stash log, so completions never reorder his
+    queue. ``message`` None keeps the saved message."""
+    if status not in _TODO_STATUSES:
+        raise BranchError(f"unknown todo status: {status}")
+    definition = _todo_definition_or_raise(
+        _load_todo_definitions(strict=True), todo_id
+    )
+    state = _load_todo_state(strict=True)
+    todo = state.get(name, {}).get("todos", {}).get(todo_id)
+    if todo is None:
+        raise BranchError(
+            f"todo '{definition['name']}' is not on stash "
+            f"'{name}'; todos are only added by Marvin"
+        )
+    todo["status"] = status
+    if message is not None:
+        message = message.strip()
+        if len(message) > TODO_MESSAGE_MAX:
+            raise BranchError(
+                f"todo message is over {TODO_MESSAGE_MAX} "
+                "characters"
+            )
+        if message:
+            todo["message"] = message
+        else:
+            todo.pop("message", None)
+    _write_todo_state(state)
+    return {
+        "name": name,
+        "todo_id": todo_id,
+        "status": status,
+        "message": todo.get("message", ""),
+    }
+
+
+def stash_todo_complete(
+    name: str, todo_id: str, message: str = ""
+) -> dict:
+    """Muse completed a red todo: mark it green with a
+    short message saying what was done. This is the
+    only status change Muse makes, and only on a todo
+    Marvin added."""
+    return stash_todo_set_status(
+        name, todo_id, "green", message
+    )
+
+
+@_locked
+def stash_todo_set_note(
+    name: str,
+    note: str,
     stamp: str | None = None,
     repo: Path | None = None,
 ) -> dict:
-    """Store one leaf check's short message for one stash
-    (at most 200 typed characters; blank clears it).
-
-    ``stamp`` is "save" or "sent" when the page's Save
-    message / Send to Muse button saved it (Marvin,
-    2026-12-23): a date/time stamp in stash-log format is
-    appended -- "Sent to Muse <stamp>" for a send, just
-    "<stamp>" for a save -- replacing any stamp already on
-    the message, so re-saving never stacks stamps. An
-    empty send stores just "Sent to Muse <stamp>", so the
-    check shows when it was sent; an empty save still
-    clears. No stamp (programmatic callers, e.g. Muse
-    setting her own message) stores the text as given.
-    A page save/send that changes the stored message
-    touches the stash (stash log) when ``repo`` is given,
-    sending it to the bottom of the queue (Marvin,
-    2026-12-23); a programmatic set never does. (A send
-    also logs Marvin's message itself via
-    send_context_message; this entry names the check and
-    still lands if the send then fails.)"""
-    definition = _leaf_check_or_raise(check_id)
-    if stamp not in (None, "save", "sent"):
-        raise BranchError(f"unknown check message stamp: {stamp}")
-    message = message.strip()
+    """Store the stash's message-box note (typed text at
+    most TODO_NOTE_MAX characters; blank clears it).
+    ``stamp="sent"`` (the page's Send to Muse) appends
+    "Sent to Muse <stamp>", replacing any stamp already
+    there; an empty send stores just the stamp, so the
+    box shows when it was sent. A send that changes the
+    note touches the stash (queue bottom) when ``repo``
+    is given; a programmatic set never does. There is
+    no Save button (Marvin, 2026-12-24): the note is
+    stored when sent."""
+    if stamp not in (None, "sent"):
+        raise BranchError(f"unknown todo note stamp: {stamp}")
+    note = note.strip()
     if stamp is not None:
-        message = _strip_check_message_stamp(message)
-    if len(message) > CHECK_MESSAGE_MAX:
+        note = _strip_todo_note_stamp(note)
+    if len(note) > TODO_NOTE_MAX:
         raise BranchError(
-            f"check message is over {CHECK_MESSAGE_MAX} characters"
+            f"note is over {TODO_NOTE_MAX} characters"
         )
     if stamp == "sent":
         sent = f"Sent to Muse {_stash_log_stamp()}"
-        message = f"{message} {sent}" if message else sent
-    elif stamp == "save" and message:
-        message = f"{message} {_stash_log_stamp()}"
-    state = _load_check_state(strict=True)
-    per_check = state.setdefault(name, {})
-    entry = per_check.setdefault(check_id, {})
-    changed = entry.get("message", "") != message
-    if message:
-        entry["message"] = message
+        note = f"{note} {sent}" if note else sent
+    state = _load_todo_state(strict=True)
+    entry = state.setdefault(name, {})
+    changed = entry.get("note", "") != note
+    if note:
+        entry["note"] = note
     else:
-        entry.pop("message", None)
+        entry.pop("note", None)
     if not entry:
-        per_check.pop(check_id, None)
-    _write_check_state(state)
+        state.pop(name, None)
+    _write_todo_state(state)
     if changed and stamp is not None and repo is not None:
-        stash_touch(
-            repo,
-            name,
-            f"Check '{definition['name']}' message "
-            + ("sent to Muse" if stamp == "sent" else "saved"),
-        )
-    return {
-        "name": name,
-        "check_id": check_id,
-        "message": message,
-        "override": entry.get("status"),
-        "manual": entry.get("status") is not None,
-    }
+        stash_touch(repo, name, "Note sent to Muse")
+    return {"name": name, "note": note}
 
 
 @_locked
-def _sync_check_state_from_badge(
-    name: str, badge: str, status: str | None
-) -> None:
-    """Keep check state in step when a stale page sets a
-    badge through the old endpoint. Best-effort: the legacy
-    file already holds the value and _load_check_state
-    folds it in on read."""
-    try:
-        state = _load_check_state(strict=True)
-        per_check = state.setdefault(name, {})
-        entry = per_check.setdefault(badge, {})
-        if status is None:
-            entry.pop("status", None)
-        else:
-            entry["status"] = status
-        if not entry:
-            per_check.pop(badge, None)
-        _write_check_state(state)
-    except (BranchError, OSError):
-        pass
-
-
-@_locked
-def stash_checks_rename(old_name: str, new_name: str) -> None:
+def stash_todos_rename(old_name: str, new_name: str) -> None:
     if old_name == new_name:
         return
     try:
-        state = _load_check_state(strict=True)
+        state = _load_todo_state(strict=True)
     except BranchError:
         return
     if old_name not in state:
         return
     moved = state.pop(old_name)
     existing = state.setdefault(new_name, {})
-    for check_id, entry in moved.items():
-        # The moved entry wins field by field: the load above
-        # may have seeded the new name from the legacy badge
-        # file (renamed just before this runs), and that
-        # status-only seed must not shadow the message.
-        existing[check_id] = {**existing.get(check_id, {}), **entry}
+    merged_todos = {
+        **existing.get("todos", {}),
+        **moved.get("todos", {}),
+    }
+    if merged_todos:
+        existing["todos"] = merged_todos
+    if moved.get("note"):
+        existing["note"] = moved["note"]
+    if moved.get("notes"):
+        existing["notes"] = moved["notes"]
     try:
-        _write_check_state(state)
+        _write_todo_state(state)
     except OSError:
         pass
 
 
 @_locked
-def stash_checks_delete(name: str) -> None:
-    """A committed/dropped stash's check state (and legacy
-    badge overrides) go with it, so a later stash reusing
-    the name starts clean."""
+def stash_todos_delete(name: str) -> None:
+    """A committed/dropped stash's todos go with it, so a
+    later stash reusing the name starts clean."""
     try:
-        state = _load_check_state(strict=True)
+        state = _load_todo_state(strict=True)
         if state.pop(name, None) is not None:
-            _write_check_state(state)
+            _write_todo_state(state)
     except (BranchError, OSError):
         pass
-    legacy = _badge_override_map()
-    if legacy.pop(name, None) is not None:
-        try:
-            _write_badge_override_map(legacy)
-        except OSError:
-            pass
 
 
 def committed_file_bytes(repo: Path, path: str) -> bytes:
@@ -3143,7 +2700,7 @@ def stash_apply_commit(repo: Path, commit: str) -> dict:
     # its purpose (Marvin, 2026-12-12), and its check
     # state goes with it (Marvin, 2026-12-21).
     stash_log_delete(repo, name)
-    stash_checks_delete(name)
+    stash_todos_delete(name)
     return {"name": name, **result}
 
 
@@ -3155,7 +2712,7 @@ def stash_drop(repo: Path, commit: str) -> dict:
     selector, name = _selector_for_hash(repo, commit)
     _git(repo, "stash", "drop", selector)
     stash_log_delete(repo, name)
-    stash_checks_delete(name)
+    stash_todos_delete(name)
     return {"dropped": name}
 
 
@@ -4963,8 +4520,7 @@ def stash_rename(repo: Path, commit: str, new_name: str) -> dict:
     message = f"On {branch}: {new_name}" if branch else new_name
     new_commit = _replace_stash(repo, commit, message=message)
     stash_log_rename(repo, entry["name"], new_name)
-    stash_badge_na_rename(entry["name"], new_name)
-    stash_checks_rename(entry["name"], new_name)
+    stash_todos_rename(entry["name"], new_name)
     return {"name": new_name, "hash": new_commit}
 
 
@@ -6837,10 +6393,13 @@ def send_context_message(
     Unlike a decipher submission this needs no branch and no
     file: it works standing on main, from any stash or card.
 
-    Sent from a stash check leaf, the message may be empty
-    (Marvin, 2026-12-21): the check itself is the
-    instruction, so a default message naming the stash,
-    check path/label, and status is synthesized below.
+    Sent from a stash's todo message box, the message
+    may be empty (Marvin, 2026-12-21, todos 2026-12-24):
+    the stash's red todos are the instruction, so a
+    default message naming them is synthesized below and
+    context carries every todo on the stash (id, name,
+    status). The old stash-check source is still accepted
+    for records sent before the todo redesign.
     """
     if len(message) > 20000:
         raise BranchError("message is too long")
@@ -6861,6 +6420,16 @@ def send_context_message(
     paths = [str(x) for x in raw.get("paths") or [] if str(x)]
     if paths:
         clean["paths"] = paths[:50]
+    todos = []
+    for todo in raw.get("todos") or []:
+        if isinstance(todo, dict) and todo.get("id"):
+            todos.append({
+                "id": str(todo["id"])[:200],
+                "name": str(todo.get("name") or todo["id"])[:200],
+                "status": str(todo.get("status") or "")[:20],
+            })
+    if todos:
+        clean["todos"] = todos[:50]
     stash = str(raw.get("stash") or "")
     stash_date = None
     if stash:
@@ -6886,20 +6455,35 @@ def send_context_message(
     if raw.get("entry_text") and "entry_text" not in clean:
         clean["entry_text"] = str(raw["entry_text"])[:20000]
     if not message.strip():
-        # Empty is allowed only from a stash check leaf:
-        # which check, on which stash, at what status is
-        # sufficient instruction to investigate and fix it.
-        if clean.get("source") != "stash-check" or not (
+        stash_name = clean.get("stash_name") or "this stash"
+        if clean.get("source") == "stash-todos":
+            # Empty from the todo message box: completing
+            # the red todos is the instruction.
+            red = [t["name"] for t in clean.get("todos", [])
+                   if t["status"] == "red"]
+            if red:
+                message = (
+                    "Complete the red todos on stash "
+                    f"'{stash_name}': " + ", ".join(red) + "."
+                )
+            else:
+                message = (
+                    f"Investigate stash '{stash_name}' "
+                    "(no red todos on it)."
+                )
+        elif clean.get("source") == "stash-check" and (
             clean.get("check_name") or clean.get("check_path")
         ):
+            # Pre-todos record: which check, on which
+            # stash, at what status was the instruction.
+            label = clean.get("check_path") or clean["check_name"]
+            status = clean.get("check_status") or "unknown"
+            message = (
+                f"Investigate and fix check '{label}' "
+                f"(status {status}) on stash '{stash_name}'."
+            )
+        else:
             raise BranchError("a message is required")
-        label = clean.get("check_path") or clean["check_name"]
-        status = clean.get("check_status") or "unknown"
-        stash_name = clean.get("stash_name") or "this stash"
-        message = (
-            f"Investigate and fix check '{label}' "
-            f"(status {status}) on stash '{stash_name}'."
-        )
     import hashlib
     from datetime import datetime
 

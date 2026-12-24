@@ -1,41 +1,4 @@
 {% set data = extension.picker_data() %}
-{# One check node, recursively: a parent badge aggregates
-   its children and clicking it (or its row) expands the
-   immediate children; a leaf badge tap cycles its status
-   and clicking its row expands the message editor
-   (Marvin, 2026-12-21). Beside the badge shows only the
-   check's saved message, if any -- no message, no text;
-   the description shows on badge hover and in the
-   expanded editor (Marvin, 2026-12-21). Two badges with
-   the same text: first is Marvin's status (his taps cycle
-   it; his all-green means ready to apply and commit),
-   second is Muse's status (dashed outline; only Muse
-   changes it, never Marvin's) (Marvin, 2026-12-21). #}
-{% macro check_node(check) %}
-<div class="bp-check-node" data-check-id="{{ check["id"] }}" data-parent="{% if check["is_parent"] %}1{% else %}0{% endif %}" data-state="{{ check["state"] }}" data-muse-state="{{ check["muse_state"] }}">
-  <div class="bp-check-row">
-    <button type="button" class="bp-badge bp-check-badge bp-badge-{{ check["state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["state"] }}" data-base-state="{{ check["base_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["manual"] %}1{% else %}0{% endif %}" title="Marvin — {% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["manual"] %}manual{% else %}auto{% endif %}; tap to cycle red, yellow, green, does-not-apply, red){% endif %}">{{ check["name"] }}</button>
-    <button type="button" class="bp-badge bp-check-badge-muse bp-badge-{{ check["muse_state"] }}" data-check-id="{{ check["id"] }}" data-state="{{ check["muse_state"] }}" data-label="{{ check["name"] }}" data-description="{{ check["description"] }}" data-manual="{% if check["muse_manual"] %}1{% else %}0{% endif %}" title="Muse — {% if check["description"] %}{{ check["description"] }} — {% endif %}{{ check["name"] }}: {{ check["muse_state"] }}{% if check["is_parent"] %} (from its children; tap to expand){% else %} ({% if check["muse_manual"] %}set by Muse{% else %}auto{% endif %}){% endif %}">{{ check["name"] }}</button>
-    <button type="button" class="bp-check-toggle" aria-expanded="false"><span class="bp-check-chevron">▸</span>{% if check["message"] %} <span class="bp-check-message-preview">{{ check["message"] }}</span>{% endif %}</button>
-  </div>
-  {% if check["is_parent"] %}
-  <div class="bp-check-children" hidden>
-    {% for child in check["children"] %}{{ check_node(child) }}{% endfor %}
-  </div>
-  {% else %}
-  <div class="bp-check-editor" hidden>
-    {% if check["description"] %}<div class="bp-check-editor-desc">{{ check["description"] }}</div>{% endif %}
-    <textarea class="bp-check-message" rows="2" maxlength="236" placeholder="Short message for this check, optional (200 characters max)">{{ check["message"] }}</textarea>
-    <div class="bp-check-editor-row">
-      <button type="button" class="bp-doc-op bp-check-message-save">Save message</button>
-      <button type="button" class="bp-doc-op bp-check-message-send">Send to Muse</button>
-      <span class="bp-meta bp-check-message-count">{{ check["message"] | length }}/200</span>
-    </div>
-  </div>
-  {% endif %}
-</div>
-{% endmacro %}
-
 <div id="bp-root">
 <h2>Nest</h2>
 
@@ -232,53 +195,38 @@
      onto their own line as a flex item. */
   .bp-stash-head { display: block; }
   .bp-stash-toggle { overflow-wrap: anywhere; word-break: break-all; color: inherit; text-decoration: none; cursor: pointer; padding: 4px 0; }
-  /* Stash checks (Marvin, 2026-12-21): the hierarchical
-     checklist where the message list used to display, with
-     the old readiness badges as leaf checks under a parent.
-     Traffic signal: green complete, yellow partial or a
-     mixture, red not satisfied, does-not-apply gray with
-     white text. Ovals (rounded rectangles), not circles.
-     A leaf badge tap cycles red -> yellow -> green ->
-     does-not-apply -> red (entered at the auto color, so
-     green always follows yellow); a parent badge tap
-     expands its immediate children. Manual vs auto is
-     told apart only by the badge title; no ring/border. */
+  /* Stash todos (Marvin, 2026-12-24): a dropdown of
+     possible todos; selecting one adds it as a red badge
+     under the dropdown and removes it from the dropdown.
+     Muse completes red todos (green, with her message
+     beside the badge); tapping a badge removes it back
+     to the dropdown. Below the badges: the note box and
+     Send to Muse, no Save button. Ovals, not circles.
+     16px on the select/textarea: iOS focus-zoom. */
   .bp-badge { min-height: 20px; border-radius: 10px; border: none; padding: 2px 8px; font-size: 11px; line-height: 16px; text-align: center; cursor: pointer; background: #c0392b; color: #fff; white-space: normal; overflow-wrap: anywhere; }
   .bp-badge.bp-badge-green { background: #1e8449; color: #fff; }
-  .bp-badge.bp-badge-yellow { background: #f1c40f; color: #000; }
   .bp-badge.bp-badge-red { background: #c0392b; color: #fff; }
-  .bp-badge.bp-badge-na { background: #808080; color: #fff; }
   .bp-badge:focus { outline: none; box-shadow: none; }
-  /* Badges are never disabled (taps debounce locally);
-     this only keeps fava's button:disabled not-allowed
-     cursor from ever flashing on one. */
-  .bp-badge:disabled { cursor: pointer; }
-  .bp-stash-checks { margin: 2px 0 6px; }
-  .bp-check-node { margin: 4px 0; }
-  .bp-check-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; max-width: 100%; box-sizing: border-box; }
-  .bp-check-badge { flex: 0 1 auto; max-width: 100%; }
-  /* Muse's badge: same text, dashed outline. */
-  .bp-check-badge-muse { flex: 0 1 auto; max-width: 100%; outline: 1px dashed rgba(0,0,0,.55); outline-offset: -3px; }
-  .bp-check-toggle { flex: 1 1 160px; min-width: 0; text-align: left; background: none; border: none; padding: 2px 0; font-size: 13px; color: #222; cursor: pointer; overflow-wrap: anywhere; }
-  .bp-check-chevron { display: inline-block; width: 1em; color: #888; }
-  .bp-check-message-preview { color: #222; overflow-wrap: anywhere; }
-  .bp-check-editor-desc { color: #666; font-size: 13px; margin-bottom: 6px; overflow-wrap: anywhere; }
-  .bp-check-children { margin-left: 14px; padding-left: 8px; border-left: 1px solid #ddd; }
-  .bp-check-children[hidden], .bp-check-editor[hidden], .bp-check-config[hidden] { display: none; }
-  .bp-check-editor { margin: 4px 0 6px 14px; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; box-sizing: border-box; }
-  /* 16px: iOS focus-zoom on smaller text controls pans
-     the page sideways at 50% zoom. */
-  .bp-check-message { display: block; width: 100%; box-sizing: border-box; resize: vertical; font-size: 16px; margin-bottom: 6px; }
-  .bp-check-editor-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .bp-check-config-actions { margin-top: 6px; }
-  .bp-check-config { margin: 6px 0; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; box-sizing: border-box; }
-  .bp-check-config-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; font-size: 13px; }
-  .bp-check-config-name { font-weight: 600; overflow-wrap: anywhere; }
-  .bp-check-config-desc { color: #666; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-  .bp-check-config-form label { display: block; font-size: 13px; font-weight: 600; margin: 8px 0 4px; }
-  .bp-check-config-form input, .bp-check-config-form textarea, .bp-check-config-form select { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; }
-  .bp-check-config-form textarea { resize: vertical; }
-  .bp-check-config-form-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .bp-todo-summary { cursor: default; margin-left: 6px; }
+  .bp-stash-todos { margin: 6px 0; }
+  .bp-todo-add { display: flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; font-size: 13px; font-weight: 600; }
+  .bp-todo-select { flex: 1 1 auto; min-width: 0; max-width: 100%; box-sizing: border-box; font-size: 16px; padding: 4px; }
+  .bp-todo-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; margin: 6px 0; max-width: 100%; box-sizing: border-box; }
+  .bp-todo { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; max-width: 100%; }
+  .bp-todo-badge { flex: 0 1 auto; max-width: 100%; min-height: 28px; padding: 4px 10px; font-size: 13px; }
+  .bp-todo-message { font-size: 13px; color: #222; overflow-wrap: anywhere; padding-top: 4px; }
+  .bp-todo-legacy-note { font-size: 13px; color: #666; overflow-wrap: anywhere; margin: 2px 0; }
+  .bp-todo-note { display: block; width: 100%; box-sizing: border-box; resize: vertical; font-size: 16px; margin: 6px 0; }
+  .bp-todo-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .bp-todo-config[hidden] { display: none; }
+  .bp-todo-config { margin: 6px 0; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; box-sizing: border-box; }
+  .bp-todo-config-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; font-size: 13px; }
+  .bp-todo-config-name { font-weight: 600; overflow-wrap: anywhere; }
+  .bp-todo-config-desc { color: #666; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+  .bp-todo-config-form label { display: block; font-size: 13px; font-weight: 600; margin: 8px 0 4px; }
+  .bp-todo-config-form input, .bp-todo-config-form textarea { display: block; width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px; }
+  .bp-todo-config-form textarea { resize: vertical; }
+  .bp-todo-config-form-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .bp-stash .bp-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 0; white-space: normal; }
   .bp-stash .bp-actions a { margin-right: 0; }
   /* A stashed file is one full-width button: the whole row
@@ -618,7 +566,7 @@
 <div id="bp-stashes" hidden>
   {% for stash in data["stashes"] %}
   <div class="bp-stash" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">
-    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a></div>
+    <div class="bp-stash-head"><a href="#" class="bp-stash-toggle" data-hash="{{ stash["commit"] }}"><span class="bp-stash-chevron">▸</span> <strong>{{ stash["name"] }}</strong></a>{% if stash["todos"]["red_count"] %}<span class="bp-badge bp-badge-red bp-todo-summary" data-name="{{ stash["name"] }}">{{ stash["todos"]["red_count"] }} todo{% if stash["todos"]["red_count"] != 1 %}s{% endif %}</span>{% elif stash["todos"]["green_count"] %}<span class="bp-badge bp-badge-green bp-todo-summary" data-name="{{ stash["name"] }}">todos done</span>{% endif %}</div>
     <div class="bp-stash-body" hidden>
     <span class="bp-actions"><a href="#" class="bp-doc-op bp-stash-pop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply</a><a href="#" class="bp-doc-op bp-stash-apply-commit" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Apply &amp; Commit</a><a href="#" class="bp-doc-op bp-stash-rename" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">rename</a><a href="#" class="bp-doc-op bp-stash-drop" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">drop</a><a href="#" class="bp-doc-op bp-plaid-toggle">Plaid transactions</a><a href="#" class="bp-doc-op bp-stash-solo-link">link</a><a href="#" class="bp-doc-op bp-stash-copy-link">copy link</a><span class="bp-stash-links">{% for link in stash["links"]["prominent"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link-prominent">{{ link["label"] }}</a>{% endfor %}<details class="bp-links-menu"><summary>Links</summary><span class="bp-links-panel">{% for link in stash["links"]["menu"] %}<a href="{{ link["url"] }}" target="_blank" rel="noopener" class="bp-doc-op bp-stash-link">{{ link["label"] }}</a>{% endfor %}<a href="#" class="bp-doc-op bp-links-edit">Edit links</a></span></details></span>{% if stash["name"] == "ReceiptDrop" %}<a href="#" class="bp-doc-op bp-stash-submit-all" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}">Submit to Muse</a>{% endif %}</span>
     <pre class="bp-plaid-panel" hidden></pre>
@@ -634,13 +582,24 @@
       <button type="button" class="bp-submit">Rename</button>
       <button type="button" class="bp-cancel">Cancel</button>
     </div>
-    <div class="bp-stash-checks" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}" data-definitions='{{ data["check_definitions"] | tojson }}'>
-      <div class="bp-check-tree">
-        {% for check in stash["checks"] %}{{ check_node(check) }}{% endfor %}
-        {% if not stash["checks"] %}<p class="bp-meta">No checks configured.</p>{% endif %}
+    <div class="bp-stash-todos" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}" data-definitions='{{ data["todo_definitions"] | tojson }}'>
+      <label class="bp-todo-add">Add todo
+        <select class="bp-todo-select">
+          <option value="">Add a todo…</option>
+          {% for todo in stash["todos"]["available"] %}<option value="{{ todo["id"] }}">{{ todo["name"] }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="bp-todo-badges">
+        {% for todo in stash["todos"]["todos"] %}<span class="bp-todo"><button type="button" class="bp-badge bp-todo-badge bp-badge-{{ todo["status"] }}" data-todo-id="{{ todo["id"] }}" data-status="{{ todo["status"] }}" data-label="{{ todo["name"] }}" data-description="{{ todo["description"] }}" title="{% if todo["description"] %}{{ todo["description"] }} — {% endif %}{{ todo["name"] }}: {{ todo["status"] }} (tap to remove)">{{ todo["name"] }}</button>{% if todo["message"] %}<span class="bp-todo-message">{{ todo["message"] }}</span>{% endif %}</span>{% endfor %}
       </div>
-      <div class="bp-check-config-actions"><a href="#" class="bp-doc-op bp-check-config-edit">Edit checks</a></div>
-      <div class="bp-check-config" hidden></div>
+      {% for note in stash["todos"]["notes"] %}<div class="bp-todo-legacy-note">{{ note }}</div>{% endfor %}
+      <textarea class="bp-todo-note" rows="2" maxlength="1036" placeholder="Notes for Muse, optional (1000 characters max)">{{ stash["todos"]["note"] }}</textarea>
+      <div class="bp-todo-row">
+        <button type="button" class="bp-doc-op bp-todo-send">Send to Muse</button>
+        <span class="bp-meta bp-todo-note-count">{{ stash["todos"]["note"] | length }}/1000</span>
+        <a href="#" class="bp-doc-op bp-todo-config-edit">Edit todos</a>
+      </div>
+      <div class="bp-todo-config" hidden></div>
     </div>
     {% for f in stash["files"] %}
     <div class="bp-commit-files"><a href="#" class="bp-doc-op bp-stash-file bp-stash-file-btn" data-hash="{{ stash["commit"] }}" data-path="{{ f["path"] }}">{{ f["status"] }}&nbsp;&nbsp;{{ f["path"] }}</a></div>

@@ -105,8 +105,8 @@ export default {
     // header, and the scroll position stay put. Landing
     // rules ride the URL exactly as before (?stash= set
     // before the refresh, solo layout applied by init).
-    // Section expansion, expanded check parents, and scroll
-    // are restored where they still apply. If the fetch or
+    // Section expansion and scroll are restored where
+    // they still apply. If the fetch or
     // parse fails, fall back to the old full reload -- the
     // operation already succeeded server-side, so the page
     // must show its result either way.
@@ -142,22 +142,6 @@ export default {
         "bp-changes-list",
         "bp-stashes",
       ].map((id) => [id, document.getElementById(id)?.hidden]);
-      const openChecks = new Set(
-        [...document.querySelectorAll(".bp-stash")].flatMap(
-          (card) =>
-            [...card.querySelectorAll(".bp-check-node")]
-              .filter((node) => {
-                const box = node.querySelector(
-                  ":scope > .bp-check-children",
-                );
-                return box && !box.hidden;
-              })
-              .map(
-                (node) =>
-                  `${card.dataset.name}\0${node.dataset.checkId}`,
-              ),
-        ),
-      );
       return fetch(window.location.href)
         .then((res) => {
           if (!res.ok) throw new Error("refresh failed");
@@ -179,35 +163,6 @@ export default {
             for (const [id, hidden] of sectionState) {
               const el = document.getElementById(id);
               if (el && hidden !== undefined) el.hidden = hidden;
-            }
-          }
-          for (const card of document.querySelectorAll(
-            ".bp-stash",
-          )) {
-            for (const node of card.querySelectorAll(
-              ".bp-check-node",
-            )) {
-              if (
-                !openChecks.has(
-                  `${card.dataset.name}\0${node.dataset.checkId}`,
-                )
-              ) {
-                continue;
-              }
-              const box = node.querySelector(
-                ":scope > .bp-check-children",
-              );
-              const toggle = node.querySelector(
-                ":scope > .bp-check-row > .bp-check-toggle",
-              );
-              if (box) box.hidden = false;
-              if (toggle) {
-                toggle.setAttribute("aria-expanded", "true");
-                const chevron = toggle.querySelector(
-                  ".bp-check-chevron",
-                );
-                if (chevron) chevron.textContent = "▾";
-              }
             }
           }
           if (opts.scrollTop) {
@@ -1967,41 +1922,23 @@ export default {
         );
       });
     }
-    // Stash checks (Marvin, 2026-12-21): the hierarchical
-    // checklist where the message list used to display.
-    // Parent badges aggregate their immediate children
-    // (all n/a -> gray, all non-n/a green -> green, all
-    // non-n/a red -> red, any other mixture -> yellow) and
-    // clicking a parent badge or row expands it
-    // recursively: every descendant parent whose Marvin
-    // aggregate is not green expands too, so one tap on
-    // "ready" shows every not-green check; green
-    // descendant parents stay collapsed (Marvin,
-    // 2026-12-23). Clicking an expanded parent collapses
-    // it. A leaf badge tap cycles its status red ->
-    // yellow -> green -> does-not-apply (gray) -> red,
-    // entered at the auto color so green always follows
-    // yellow; once tapped it stays manual. Clicking a leaf
-    // row expands its message editor (<= 200 characters,
-    // stored per stash; Send to Muse also sends it with
-    // the stash/check context, which is how the old
-    // message box's job survives). "Edit checks" configures
-    // the global definitions: add, edit (name, description,
-    // parent), delete (children move up to the parent).
-    //
-    // Leaf taps run through the same small store the badges
-    // used: optimistic render (ancestors re-aggregate at
-    // once), never disabled, per-check debounce sending
-    // only the final explicit state, pagehide flush.
-    const CHECK_CYCLE = ["red", "yellow", "green", "na"];
-    const CHECK_DEBOUNCE_MS = 700;
-    // Saved check messages carry a trailing date/time
-    // stamp (Marvin, 2026-12-23; appended server-side).
-    // The typed text is the message without that stamp:
-    // it is what the 200 cap counts and what Send to
-    // Muse sends, so an empty send still reaches the
-    // server empty and gets its synthesized instruction.
-    const stripCheckStamp = (text) => {
+    // Stash todos (Marvin, 2026-12-24): checks are gone.
+    // A flat dropdown of possible todos; selecting one
+    // removes it from the dropdown and adds it as a red
+    // badge under the dropdown. Muse completes red todos
+    // (green, her message beside the badge); tapping a
+    // badge removes it back to the dropdown. Below the
+    // badges, one message box for notes and the Send to
+    // Muse button -- no Save message button; the note is
+    // stored (stamped "Sent to Muse <stamp>") when sent.
+    // Todos are only added by Marvin; Muse's goal is as
+    // few as possible and to complete the red ones as
+    // soon as possible. "Edit todos" configures the flat
+    // possible-todos list: add, edit, delete.
+    // Adding/removing a todo touches the stash, sending
+    // it to the bottom of the queue, so the cards re-sort
+    // in place after the post lands.
+    const stripTodoStamp = (text) => {
       let out = text.trim();
       for (;;) {
         const stripped = out
@@ -2014,246 +1951,11 @@ export default {
         out = stripped;
       }
     };
-    const checkNext = (override, baseState) => {
-      const current = override ?? baseState;
-      const idx = CHECK_CYCLE.indexOf(current);
-      if (idx < 0) return "red";
-      return CHECK_CYCLE[(idx + 1) % CHECK_CYCLE.length];
-    };
-    const checkAggregate = (states) => {
-      const live = states.filter((state) => state !== "na");
-      if (!live.length) return "na";
-      if (live.every((state) => state === "green")) {
-        return "green";
-      }
-      if (live.every((state) => state === "red")) return "red";
-      return "yellow";
-    };
-    const paintCheckBadge = (btn, state, title) => {
-      btn.dataset.state = state;
-      btn.classList.remove(
-        "bp-badge-na",
-        "bp-badge-green",
-        "bp-badge-yellow",
-        "bp-badge-red",
-      );
-      btn.classList.add(`bp-badge-${state}`);
-      btn.title = title;
-    };
-    const recomputeCheckAncestors = (node) => {
-      let child = node;
-      for (;;) {
-        const childrenBox = child.parentElement?.closest(
-          ".bp-check-children",
-        );
-        const parent = childrenBox?.parentElement?.closest(
-          ".bp-check-node",
-        );
-        if (!childrenBox || !parent) return;
-        const kids = [
-          ...childrenBox.querySelectorAll(
-            ":scope > .bp-check-node",
-          ),
-        ];
-        const state = checkAggregate(
-          kids.map((kid) => kid.dataset.state ?? "red"),
-        );
-        parent.dataset.state = state;
-        const btn = parent.querySelector(
-          ":scope > .bp-check-row > .bp-check-badge",
-        );
-        if (btn instanceof HTMLButtonElement) {
-          paintCheckBadge(
-            btn,
-            state,
-            "Marvin — " +
-              (btn.dataset.description
-                ? `${btn.dataset.description} — `
-                : "") +
-              `${btn.dataset.label ?? ""}: ${state} ` +
-              "(from its children; tap to expand)",
-          );
-        }
-        const museState = checkAggregate(
-          kids.map((kid) => kid.dataset.museState ?? "red"),
-        );
-        parent.dataset.museState = museState;
-        const museBtn = parent.querySelector(
-          ":scope > .bp-check-row > .bp-check-badge-muse",
-        );
-        if (museBtn instanceof HTMLButtonElement) {
-          paintCheckBadge(
-            museBtn,
-            museState,
-            "Muse — " +
-              (museBtn.dataset.description
-                ? `${museBtn.dataset.description} — `
-                : "") +
-              `${museBtn.dataset.label ?? ""}: ${museState} ` +
-              "(from its children; tap to expand)",
-          );
-        }
-        child = parent;
-      }
-    };
-    const checkStore = {
-      entries: new Map(),
-      listeners: new Set(),
-      subscribe(fn) {
-        this.listeners.add(fn);
-      },
-      dispatch(action) {
-        const entry = this.entries.get(action.key);
-        if (!entry) return;
-        if (action.type === "tap") {
-          entry.pending = checkNext(
-            entry.pending,
-            entry.baseState,
-          );
-          entry.version += 1;
-        } else if (action.type === "saved") {
-          entry.confirmed = action.state;
-          entry.inFlight = false;
-        } else if (action.type === "failed") {
-          entry.inFlight = false;
-          if (entry.version === action.version) {
-            entry.pending = entry.confirmed;
-          }
-        }
-        for (const fn of this.listeners) fn(entry, action);
-      },
-    };
-    const checkRender = (entry) => {
-      const manual = entry.pending != null;
-      const state = manual ? entry.pending : entry.baseState;
-      entry.node.dataset.state = state;
-      paintCheckBadge(
-        entry.btn,
-        state,
-        "Marvin — " +
-          (entry.description ? `${entry.description} — ` : "") +
-          `${entry.label}: ${state} ` +
-          `(${manual ? "manual" : "auto"}; tap to cycle ` +
-          "red, yellow, green, does-not-apply, red)",
-      );
-      recomputeCheckAncestors(entry.node);
-    };
-    const checkFlush = (entry, useBeacon = false) => {
-      if (entry.timer != null) {
-        clearTimeout(entry.timer);
-        entry.timer = null;
-      }
-      if (entry.pending === entry.confirmed) return;
-      if (entry.inFlight) {
-        entry.flushDue = true;
-        return;
-      }
-      const state = entry.pending;
-      const version = entry.version;
-      const body = {
-        name: entry.name,
-        check_id: entry.checkId,
-        status: state ?? "auto",
-      };
-      if (useBeacon && navigator.sendBeacon) {
-        const queued = navigator.sendBeacon(
-          "stash-check-set-status",
-          new Blob([JSON.stringify(body)], {
-            type: "application/json",
-          }),
-        );
-        if (queued) {
-          checkStore.dispatch({
-            type: "saved",
-            key: entry.key,
-            state,
-          });
-          return;
-        }
-      }
-      entry.inFlight = true;
-      ctx.api
-        .post("stash-check-set-status", body)
-        .then((res) => {
-          if (!res.ok) {
-            say(res.error ?? "Check update failed.", true);
-            checkStore.dispatch({
-              type: "failed",
-              key: entry.key,
-              version,
-            });
-            return;
-          }
-          checkStore.dispatch({
-            type: "saved",
-            key: entry.key,
-            state: res.override ?? null,
-          });
-          // A check change touches the stash, sending it
-          // to the bottom of the queue (Marvin,
-          // 2026-12-23): re-sort the cards in place, as
-          // after a Send to Muse. (Defined below; only
-          // called after page load, so the closure is
-          // ready.)
-          reloadStashOrder().catch(() => {
-            say(
-              "Check saved — the stash list did not " +
-                "re-sort; reload to see the new order.",
-              true,
-            );
-          });
-        })
-        .catch(() => {
-          say("Check update failed.", true);
-          checkStore.dispatch({
-            type: "failed",
-            key: entry.key,
-            version,
-          });
-        })
-        .finally(() => {
-          if (
-            entry.flushDue &&
-            entry.pending !== entry.confirmed
-          ) {
-            entry.flushDue = false;
-            checkFlush(entry);
-          }
-        });
-    };
-    const checkSchedule = (entry) => {
-      if (entry.timer != null) clearTimeout(entry.timer);
-      entry.timer = setTimeout(
-        () => checkFlush(entry),
-        CHECK_DEBOUNCE_MS,
-      );
-    };
-    checkStore.subscribe((entry, action) => {
-      checkRender(entry);
-      if (action.type === "tap") checkSchedule(entry);
-    });
-    window.__bpFlushChecks = (useBeacon) => {
-      for (const entry of checkStore.entries.values()) {
-        checkFlush(entry, useBeacon);
-      }
-    };
-    if (!window.__bpFlushBound) {
-      window.__bpFlushBound = true;
-      window.addEventListener("pagehide", () =>
-        window.__bpFlushChecks?.(true),
-      );
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") {
-          window.__bpFlushChecks?.(false);
-        }
-      });
-    }
     // Re-sort stash cards into queue order in place after
     // anything that touches a stash -- a Send to Muse
-    // (Marvin, 2026-12-13) or a check change: badge tap,
-    // Save message (Marvin, 2026-12-23) -- so it goes to
-    // the bottom. Existing card elements move, never
-    // re-render.
+    // (Marvin, 2026-12-13) or a todo add/remove -- so it
+    // goes to the bottom. Existing card elements move,
+    // never re-render.
     const applyStashOrder = (order) => {
       const rank = new Map(
         order.map((hash, index) => [hash, index]),
@@ -2290,12 +1992,42 @@ export default {
       });
     const flashAndReload = (text, opts) =>
       refreshNest(text, opts);
-    // The check-definition editor, built lazily per stash
+    // The heading summary badge ("2 todos" red, "todos
+    // done" green, nothing when no todos) follows the
+    // badges in the stash body.
+    const paintTodoSummary = (container) => {
+      const card = container.closest(".bp-stash");
+      const head = card?.querySelector(".bp-stash-head");
+      if (!head) return;
+      const badges = [
+        ...container.querySelectorAll(".bp-todo-badge"),
+      ];
+      const red = badges.filter(
+        (b) => b.dataset.status === "red",
+      ).length;
+      const green = badges.length - red;
+      let summary = head.querySelector(".bp-todo-summary");
+      if (!red && !green) {
+        summary?.remove();
+        return;
+      }
+      if (!summary) {
+        summary = document.createElement("span");
+        summary.className = "bp-badge bp-todo-summary";
+        summary.dataset.name = container.dataset.name ?? "";
+        head.append(summary);
+      }
+      summary.classList.remove("bp-badge-red", "bp-badge-green");
+      summary.classList.add(red ? "bp-badge-red" : "bp-badge-green");
+      summary.textContent = red
+        ? `${red} todo${red === 1 ? "" : "s"}`
+        : "todos done";
+    };
+    // The possible-todos editor, built lazily per stash
     // card from the definitions the server rendered into
     // the container. Definitions are global, so a save
-    // reloads the page to re-render every stash's tree;
-    // the open stash stays open across the reload.
-    const buildCheckConfig = (container, panel) => {
+    // refreshes Nest async to re-render every dropdown.
+    const buildTodoConfig = (container, panel) => {
       let definitions = [];
       try {
         definitions = JSON.parse(
@@ -2304,60 +2036,31 @@ export default {
       } catch {
         definitions = [];
       }
-      const childrenOf = (parentId) =>
-        definitions.filter(
-          (d) => (d.parent_id ?? null) === parentId,
-        );
-      const flatten = (parentId, depth, out) => {
-        for (const definition of childrenOf(parentId)) {
-          out.push({ definition, depth });
-          flatten(definition.id, depth + 1, out);
-        }
-        return out;
-      };
-      const descendantIds = (id) => {
-        const out = new Set();
-        const walk = (parentId) => {
-          for (const child of childrenOf(parentId)) {
-            out.add(child.id);
-            walk(child.id);
-          }
-        };
-        walk(id);
-        return out;
-      };
       const renderList = () => {
         panel.replaceChildren();
         const hint = document.createElement("div");
         hint.className = "bp-meta";
         hint.textContent =
-          "Checks apply to every stash. Deleting a check " +
-          "moves its children up to its parent.";
+          "Possible todos apply to every stash. " +
+          "Deleting one removes it from every stash.";
         panel.append(hint);
         const addBtn = document.createElement("button");
         addBtn.type = "button";
         addBtn.className = "bp-doc-op";
-        addBtn.textContent = "Add check";
-        addBtn.addEventListener("click", () =>
-          showForm({ parent_id: null }),
-        );
+        addBtn.textContent = "Add todo";
+        addBtn.addEventListener("click", () => showForm({}));
         const addRow = document.createElement("div");
-        addRow.className = "bp-check-config-row";
+        addRow.className = "bp-todo-config-row";
         addRow.append(addBtn);
         panel.append(addRow);
-        for (const { definition, depth } of flatten(
-          null,
-          0,
-          [],
-        )) {
+        for (const definition of definitions) {
           const row = document.createElement("div");
-          row.className = "bp-check-config-row";
-          row.style.marginLeft = `${depth * 14}px`;
+          row.className = "bp-todo-config-row";
           const name = document.createElement("span");
-          name.className = "bp-check-config-name";
+          name.className = "bp-todo-config-name";
           name.textContent = definition.name;
           const desc = document.createElement("span");
-          desc.className = "bp-check-config-desc";
+          desc.className = "bp-todo-config-desc";
           desc.textContent = definition.description ?? "";
           row.append(name, desc);
           const mkBtn = (label, fn) => {
@@ -2369,17 +2072,12 @@ export default {
             return btn;
           };
           row.append(
-            mkBtn("Add child", () =>
-              showForm({ parent_id: definition.id }),
-            ),
             mkBtn("Edit", () => showForm(definition)),
             mkBtn("Delete", () => {
               if (
                 !window.confirm(
-                  `Delete the "${definition.name}" check? ` +
-                    "Its children move up to its parent, " +
-                    "and its status/message on every stash " +
-                    "are removed.",
+                  `Delete the "${definition.name}" todo? ` +
+                    "It is removed from every stash.",
                 )
               ) {
                 return;
@@ -2389,25 +2087,25 @@ export default {
               );
               if (!restoreBusy) return;
               ctx.api
-                .post("stash-check-delete", {
-                  check_id: definition.id,
+                .post("stash-todo-definition-delete", {
+                  todo_id: definition.id,
                 })
                 .then((res) => {
                   if (res.ok) {
                     flashAndReload(
-                      `Check "${definition.name}" deleted`,
+                      `Todo "${definition.name}" deleted`,
                     );
                   } else {
                     restoreBusy();
                     say(
-                      res.error ?? "Deleting check failed.",
+                      res.error ?? "Deleting todo failed.",
                       true,
                     );
                   }
                 })
                 .catch(() => {
                   restoreBusy();
-                  say("Deleting check failed.", true);
+                  say("Deleting todo failed.", true);
                 });
             }),
           );
@@ -2417,7 +2115,7 @@ export default {
       const showForm = (initial) => {
         renderList();
         const form = document.createElement("div");
-        form.className = "bp-check-config-form";
+        form.className = "bp-todo-config-form";
         const mkField = (labelText, control) => {
           const label = document.createElement("label");
           label.textContent = labelText;
@@ -2430,34 +2128,12 @@ export default {
         const descInput = document.createElement("textarea");
         descInput.rows = 2;
         descInput.value = initial.description ?? "";
-        const parentSelect = document.createElement("select");
-        const top = document.createElement("option");
-        top.value = "";
-        top.textContent = "(top level)";
-        parentSelect.append(top);
-        const banned = initial.id
-          ? descendantIds(initial.id)
-          : new Set();
-        if (initial.id) banned.add(initial.id);
-        for (const { definition, depth } of flatten(
-          null,
-          0,
-          [],
-        )) {
-          if (banned.has(definition.id)) continue;
-          const option = document.createElement("option");
-          option.value = definition.id;
-          option.textContent =
-            "\u00a0\u00a0".repeat(depth) + definition.name;
-          parentSelect.append(option);
-        }
-        parentSelect.value = initial.parent_id ?? "";
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
         saveBtn.className = "bp-submit";
         saveBtn.textContent = initial.id
-          ? "Save check"
-          : "Add check";
+          ? "Save todo"
+          : "Add todo";
         const cancelBtn = document.createElement("button");
         cancelBtn.type = "button";
         cancelBtn.className = "bp-cancel";
@@ -2467,42 +2143,40 @@ export default {
           const body = {
             name: nameInput.value,
             description: descInput.value,
-            parent_id: parentSelect.value,
           };
-          if (initial.id) body.check_id = initial.id;
+          if (initial.id) body.todo_id = initial.id;
           const restoreBusy = busy(saveBtn);
           if (!restoreBusy) return;
           ctx.api
             .post(
               initial.id
-                ? "stash-check-edit"
-                : "stash-check-add",
+                ? "stash-todo-definition-edit"
+                : "stash-todo-definition-add",
               body,
             )
             .then((res) => {
               if (res.ok) {
                 flashAndReload(
                   initial.id
-                    ? `Check "${body.name}" saved`
-                    : `Check "${body.name}" added`,
+                    ? `Todo "${body.name}" saved`
+                    : `Todo "${body.name}" added`,
                 );
               } else {
                 restoreBusy();
-                say(res.error ?? "Saving check failed.", true);
+                say(res.error ?? "Saving todo failed.", true);
               }
             })
             .catch(() => {
               restoreBusy();
-              say("Saving check failed.", true);
+              say("Saving todo failed.", true);
             });
         });
         const row = document.createElement("div");
-        row.className = "bp-check-config-form-row";
+        row.className = "bp-todo-config-form-row";
         row.append(saveBtn, cancelBtn);
         form.append(
           mkField("Name", nameInput),
           mkField("Description", descInput),
-          mkField("Parent", parentSelect),
           row,
         );
         panel.append(form);
@@ -2510,328 +2184,244 @@ export default {
       renderList();
     };
     for (const container of document.querySelectorAll(
-      ".bp-stash-checks",
+      ".bp-stash-todos",
     )) {
       const stashName = container.dataset.name ?? "";
       const stashHash = container.dataset.hash ?? "";
-      for (const node of container.querySelectorAll(
-        ".bp-check-node",
-      )) {
-        const badge = node.querySelector(
-          ":scope > .bp-check-row > .bp-check-badge",
+      let definitions = [];
+      try {
+        definitions = JSON.parse(
+          container.dataset.definitions ?? "[]",
         );
-        const toggle = node.querySelector(
-          ":scope > .bp-check-row > .bp-check-toggle",
-        );
-        const museBadge = node.querySelector(
-          ":scope > .bp-check-row > .bp-check-badge-muse",
-        );
-        if (
-          !(badge instanceof HTMLButtonElement) ||
-          !(toggle instanceof HTMLButtonElement)
-        ) {
-          continue;
-        }
-        const chevron = toggle.querySelector(
-          ".bp-check-chevron",
-        );
-        const setExpanded = (panel, open) => {
-          panel.hidden = !open;
-          toggle.setAttribute(
-            "aria-expanded",
-            open ? "true" : "false",
-          );
-          if (chevron) {
-            chevron.textContent = open ? "▾" : "▸";
-          }
+      } catch {
+        definitions = [];
+      }
+      const definitionOf = (todoId) =>
+        definitions.find((d) => d.id === todoId) ?? {
+          id: todoId,
+          name: todoId,
+          description: "",
         };
-        if (node.dataset.parent === "1") {
-          const childrenBox = node.querySelector(
-            ":scope > .bp-check-children",
+      const select = container.querySelector(".bp-todo-select");
+      const badgesBox = container.querySelector(
+        ".bp-todo-badges",
+      );
+      const noteBox = container.querySelector(".bp-todo-note");
+      const count = container.querySelector(
+        ".bp-todo-note-count",
+      );
+      const sendBtn = container.querySelector(".bp-todo-send");
+      if (
+        !(select instanceof HTMLSelectElement) ||
+        !badgesBox ||
+        !(noteBox instanceof HTMLTextAreaElement) ||
+        !(sendBtn instanceof HTMLButtonElement)
+      ) {
+        continue;
+      }
+      const resort = (what) => {
+        reloadStashOrder().catch(() => {
+          say(
+            `${what} — the stash list did not re-sort; ` +
+              "reload to see the new order.",
+            true,
           );
-          if (!childrenBox) continue;
-          // Expanding a parent expands, recursively, every
-          // descendant parent that is not green on Marvin's
-          // aggregate (gray n/a counts as not green), so
-          // all not-green checks show in one tap; a green
-          // descendant parent stays collapsed and stops the
-          // recursion under it (Marvin, 2026-12-23).
-          const expandNotGreen = (box) => {
-            for (const kid of box.querySelectorAll(
-              ":scope > .bp-check-node",
-            )) {
-              if (
-                kid.dataset.parent !== "1" ||
-                kid.dataset.state === "green"
-              ) {
-                continue;
-              }
-              const kidBox = kid.querySelector(
-                ":scope > .bp-check-children",
-              );
-              const kidToggle = kid.querySelector(
-                ":scope > .bp-check-row > .bp-check-toggle",
-              );
-              if (!kidBox || !kidToggle) continue;
-              kidBox.hidden = false;
-              kidToggle.setAttribute("aria-expanded", "true");
-              const kidChevron = kidToggle.querySelector(
-                ".bp-check-chevron",
-              );
-              if (kidChevron) kidChevron.textContent = "▾";
-              expandNotGreen(kidBox);
-            }
-          };
-          const flip = (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const opening = childrenBox.hidden;
-            setExpanded(childrenBox, opening);
-            if (opening) expandNotGreen(childrenBox);
-          };
-          badge.addEventListener("click", flip);
-          toggle.addEventListener("click", flip);
-          if (museBadge instanceof HTMLButtonElement) {
-            museBadge.addEventListener("click", flip);
-          }
-          continue;
-        }
-        // Leaf: badge tap cycles status; row tap expands
-        // the message editor.
-        const checkId = node.dataset.checkId ?? "";
-        const baseState = badge.dataset.baseState ?? "red";
-        const manual = badge.dataset.manual === "1";
-        const override = manual
-          ? (badge.dataset.state ?? baseState)
-          : null;
-        const entry = {
-          key: `${stashName}\0${checkId}`,
-          node,
-          btn: badge,
-          name: stashName,
-          checkId,
-          baseState,
-          label: badge.dataset.label ?? checkId,
-          description: badge.dataset.description ?? "",
-          confirmed: override,
-          pending: override,
-          version: 0,
-          timer: null,
-          inFlight: false,
-          flushDue: false,
-        };
-        checkStore.entries.set(entry.key, entry);
+        });
+      };
+      const wireBadge = (badge) => {
         badge.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
-          checkStore.dispatch({ type: "tap", key: entry.key });
-        });
-        const editor = node.querySelector(
-          ":scope > .bp-check-editor",
-        );
-        if (!editor) continue;
-        toggle.addEventListener("click", (event) => {
-          event.preventDefault();
-          setExpanded(editor, editor.hidden);
-        });
-        // Muse's badge is hers to change (server-side);
-        // tapping it here only expands the editor.
-        if (museBadge instanceof HTMLButtonElement) {
-          museBadge.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            setExpanded(editor, editor.hidden);
-          });
-        }
-        const textarea = editor.querySelector(
-          ".bp-check-message",
-        );
-        const count = editor.querySelector(
-          ".bp-check-message-count",
-        );
-        const saveBtn = editor.querySelector(
-          ".bp-check-message-save",
-        );
-        const sendBtn = editor.querySelector(
-          ".bp-check-message-send",
-        );
-        if (
-          !(textarea instanceof HTMLTextAreaElement) ||
-          !(saveBtn instanceof HTMLButtonElement) ||
-          !(sendBtn instanceof HTMLButtonElement)
-        ) {
-          continue;
-        }
-        const showCount = () => {
-          if (count) {
-            count.textContent =
-              `${stripCheckStamp(textarea.value).length}/200`;
-          }
-        };
-        textarea.addEventListener("input", showCount);
-        showCount();
-        // stamp: "save" appends the date/time, "sent"
-        // appends "Sent to Muse <date/time>" (server-side).
-        const saveMessage = (stamp) =>
+          const todoId = badge.dataset.todoId ?? "";
+          const restoreBusy = busy(badge);
+          if (!restoreBusy) return;
           ctx.api
-            .post("stash-check-set-message", {
+            .post("stash-todo-remove", {
               name: stashName,
-              check_id: checkId,
-              message: textarea.value,
-              stamp,
+              todo_id: todoId,
             })
             .then((res) => {
+              restoreBusy();
               if (!res.ok) {
-                say(
-                  res.error ?? "Saving message failed.",
-                  true,
-                );
-                return false;
-              }
-              textarea.value = res.message ?? "";
-              showCount();
-              let preview = toggle.querySelector(
-                ".bp-check-message-preview",
-              );
-              if (textarea.value) {
-                if (!preview) {
-                  preview = document.createElement("span");
-                  preview.className =
-                    "bp-check-message-preview";
-                  toggle.append(preview);
-                }
-                preview.textContent = textarea.value;
-              } else if (preview) {
-                preview.remove();
-              }
-              return true;
-            })
-            .catch(() => {
-              say("Saving message failed.", true);
-              return false;
-            });
-        saveBtn.addEventListener("click", () => {
-          const restoreBusy = busy(saveBtn);
-          if (!restoreBusy) return;
-          saveMessage("save").then((ok) => {
-            restoreBusy();
-            if (ok) {
-              say("Check message saved");
-              // Collapse on success (Marvin, 2026-12-21);
-              // a failed save stays open with text kept.
-              setExpanded(editor, false);
-              // Saving a check message is a check change:
-              // the stash goes to the bottom of the queue
-              // (Marvin, 2026-12-23).
-              reloadStashOrder().catch(() => {
-                say(
-                  "Check message saved — the stash list " +
-                    "did not re-sort; reload to see the " +
-                    "new order.",
-                  true,
-                );
-              });
-            }
-          });
-        });
-        sendBtn.addEventListener("click", () => {
-          // No typed message required (Marvin, 2026-12-21):
-          // the check sent on -- stash, check path/label,
-          // status -- is sufficient instruction, and the
-          // server synthesizes the default message.
-          const labels = [];
-          for (
-            let n = node;
-            n;
-            n = n.parentElement?.closest(".bp-check-node")
-          ) {
-            const b = n.querySelector(
-              ":scope > .bp-check-row > .bp-check-badge",
-            );
-            if (b instanceof HTMLButtonElement) {
-              labels.unshift(b.dataset.label ?? "");
-            }
-          }
-          const checkPath = labels.filter(Boolean).join(" / ");
-          const checkStatus = node.dataset.state ?? "unknown";
-          // Capture the typed text before saving stamps it:
-          // Muse gets Marvin's words (or empty, for the
-          // synthesized instruction), never the stamp.
-          const typed = stripCheckStamp(textarea.value);
-          const restoreBusy = busy(sendBtn);
-          if (!restoreBusy) return;
-          saveMessage("sent")
-            .then((ok) => {
-              if (!ok) return null;
-              return ctx.api.post("send-to-Muse", {
-                message: typed,
-                context: {
-                  source: "stash-check",
-                  stash: stashHash,
-                  stash_name: stashName,
-                  check_id: checkId,
-                  check_name: entry.label,
-                  check_path: checkPath,
-                  check_status: checkStatus,
-                  page_url: window.location.href,
-                },
-              });
-            })
-            .then((res) => {
-              if (!res) {
-                restoreBusy();
+                say(res.error ?? "Removing todo failed.", true);
                 return;
               }
-              if (res.ok) {
-                // Do not collapse the editor here (Marvin,
-                // 2026-12-24): it stays open with the busy
-                // spinner visible while the stash switches
-                // to the next one, so the wait is seen. The
-                // async refresh swap replaces this DOM, so
-                // the editor closes with the switch itself.
-                // The sent stash goes to the bottom of
-                // the queue; switch to the stash now at
-                // the top of the list, solo (Marvin,
-                // 2026-12-23). Re-sort first so the top
-                // is read from the new order; even if
-                // that fetch fails, the first card that
-                // is not the sent stash is the new top,
-                // since touching one stash does not
-                // reorder the rest. The only stash
-                // stays put.
-                reloadStashOrder()
-                  .catch(() => {})
-                  .then(() => {
-                    const top = firstStashName(stashName);
-                    if (!top) {
-                      // No switch coming (only stash): the
-                      // wait is over, so collapse as before.
-                      restoreBusy();
-                      setExpanded(editor, false);
-                      say("Sent to Muse");
-                      return;
-                    }
-                    setStashParam(top);
-                    flashAndReload("Sent to Muse", { scrollTop: true });
-                  });
-              } else {
-                restoreBusy();
-                say(
-                  res.error ?? "Sending to Muse failed.",
-                  true,
-                );
-              }
+              // Back to the dropdown, in definition order.
+              badge.closest(".bp-todo")?.remove();
+              const option = document.createElement("option");
+              option.value = todoId;
+              option.textContent =
+                definitionOf(todoId).name;
+              const order = definitions.map((d) => d.id);
+              const after = [...select.options].find(
+                (o) =>
+                  o.value &&
+                  order.indexOf(o.value) >
+                    order.indexOf(todoId),
+              );
+              select.insertBefore(option, after ?? null);
+              paintTodoSummary(container);
+              resort("Todo removed");
             })
             .catch(() => {
               restoreBusy();
-              say("Sending to Muse failed.", true);
+              say("Removing todo failed.", true);
             });
         });
+      };
+      for (const badge of container.querySelectorAll(
+        ".bp-todo-badge",
+      )) {
+        if (badge instanceof HTMLButtonElement) {
+          wireBadge(badge);
+        }
       }
+      select.addEventListener("change", () => {
+        const todoId = select.value;
+        if (!todoId) return;
+        const definition = definitionOf(todoId);
+        const restoreBusy = busy(container);
+        if (!restoreBusy) {
+          select.value = "";
+          return;
+        }
+        ctx.api
+          .post("stash-todo-add", {
+            name: stashName,
+            todo_id: todoId,
+          })
+          .then((res) => {
+            restoreBusy();
+            select.value = "";
+            if (!res.ok) {
+              say(res.error ?? "Adding todo failed.", true);
+              return;
+            }
+            // Out of the dropdown, in as a red badge.
+            select
+              .querySelector(`option[value="${todoId}"]`)
+              ?.remove();
+            const wrap = document.createElement("span");
+            wrap.className = "bp-todo";
+            const badge = document.createElement("button");
+            badge.type = "button";
+            badge.className =
+              "bp-badge bp-todo-badge bp-badge-red";
+            badge.dataset.todoId = todoId;
+            badge.dataset.status = "red";
+            badge.dataset.label = definition.name;
+            badge.dataset.description =
+              definition.description ?? "";
+            badge.title =
+              (definition.description
+                ? `${definition.description} — `
+                : "") +
+              `${definition.name}: red (tap to remove)`;
+            badge.textContent = definition.name;
+            wrap.append(badge);
+            badgesBox.append(wrap);
+            wireBadge(badge);
+            paintTodoSummary(container);
+            resort("Todo added");
+          })
+          .catch(() => {
+            restoreBusy();
+            select.value = "";
+            say("Adding todo failed.", true);
+          });
+      });
+      const showCount = () => {
+        if (count) {
+          count.textContent =
+            `${stripTodoStamp(noteBox.value).length}/1000`;
+        }
+      };
+      noteBox.addEventListener("input", showCount);
+      showCount();
+      sendBtn.addEventListener("click", () => {
+        // No typed note required: the red todos on the
+        // stash are the instruction, and the server
+        // synthesizes the default message. Capture the
+        // typed text before saving stamps it: Muse gets
+        // Marvin's words (or empty), never the stamp.
+        const typed = stripTodoStamp(noteBox.value);
+        const todos = [
+          ...container.querySelectorAll(".bp-todo-badge"),
+        ].map((badge) => ({
+          id: badge.dataset.todoId ?? "",
+          name: badge.dataset.label ?? "",
+          status: badge.dataset.status ?? "",
+        }));
+        const restoreBusy = busy(sendBtn);
+        if (!restoreBusy) return;
+        ctx.api
+          .post("stash-todo-set-note", {
+            name: stashName,
+            note: noteBox.value,
+            stamp: "sent",
+          })
+          .then((res) => {
+            if (!res.ok) {
+              say(res.error ?? "Saving note failed.", true);
+              return null;
+            }
+            noteBox.value = res.note ?? "";
+            showCount();
+            return ctx.api.post("send-to-Muse", {
+              message: typed,
+              context: {
+                source: "stash-todos",
+                stash: stashHash,
+                stash_name: stashName,
+                todos,
+                page_url: window.location.href,
+              },
+            });
+          })
+          .then((res) => {
+            if (!res) {
+              restoreBusy();
+              return;
+            }
+            if (res.ok) {
+              // The message box stays open with the busy
+              // spinner visible while the stash switches
+              // to the next one, so the wait is seen
+              // (Marvin, 2026-12-24). The sent stash goes
+              // to the bottom of the queue; switch to the
+              // stash now at the top, solo. The only
+              // stash stays put.
+              reloadStashOrder()
+                .catch(() => {})
+                .then(() => {
+                  const top = firstStashName(stashName);
+                  if (!top) {
+                    restoreBusy();
+                    say("Sent to Muse");
+                    return;
+                  }
+                  setStashParam(top);
+                  flashAndReload("Sent to Muse", {
+                    scrollTop: true,
+                  });
+                });
+            } else {
+              restoreBusy();
+              say(
+                res.error ?? "Sending to Muse failed.",
+                true,
+              );
+            }
+          })
+          .catch(() => {
+            restoreBusy();
+            say("Sending to Muse failed.", true);
+          });
+      });
       const editLink = container.querySelector(
-        ".bp-check-config-edit",
+        ".bp-todo-config-edit",
       );
-      const panel = container.querySelector(".bp-check-config");
+      const panel = container.querySelector(".bp-todo-config");
       if (editLink && panel) {
         let built = false;
         editLink.addEventListener("click", (event) => {
@@ -2839,7 +2429,7 @@ export default {
           panel.hidden = !panel.hidden;
           if (!panel.hidden && !built) {
             built = true;
-            buildCheckConfig(container, panel);
+            buildTodoConfig(container, panel);
           }
         });
       }

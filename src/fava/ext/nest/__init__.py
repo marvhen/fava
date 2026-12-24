@@ -79,12 +79,10 @@ class Nest(FavaExtensionBase):
             entry["links"] = core.stash_links_for(
                 entry["name"], links
             )
-            # The hierarchical checklist that replaced the
-            # message list and heading badges (Marvin,
-            # 2026-12-21).
-            entry["checks"] = core.stash_checks(
-                repo, entry, entry["files"], entry["linked_docs"]
-            )
+            # Marvin's todos on this stash: red badges he
+            # added, the dropdown of possible todos, and
+            # the note box (Marvin, 2026-12-24).
+            entry["todos"] = core.stash_todos(entry)
             # The message log itself stays (Send to Muse
             # writes it, queue order reads it); it is just
             # no longer displayed. Rendering backfills the
@@ -94,7 +92,7 @@ class Nest(FavaExtensionBase):
         # change (message, result, rebuild) to the bottom.
         stashes = core.sort_stashes_queue(repo, stashes)
         return {
-            "check_definitions": core.stash_check_definitions(),
+            "todo_definitions": core.stash_todo_definitions(),
             "stashes": stashes,
             "stash_links": links,
             "current": core.current_branch(repo),
@@ -601,151 +599,98 @@ class Nest(FavaExtensionBase):
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-badge-cycle", ["POST"])
-    def stash_badge_cycle(self) -> Response:
-        """POST endpoint: advance a readiness badge's
-        manual override one step in the tap cycle (auto ->
-        red -> yellow -> green -> na -> auto; from auto
-        red the first tap lands on yellow) for a stash
-        (by name). A check change, so it touches the
-        stash log and sends the stash to the bottom of
-        the queue (Marvin, 2026-12-23)."""
-        data = request.get_json(force=True)
-        try:
-            result = core.stash_badge_cycle(
-                str(data.get("name", "")),
-                str(data.get("badge", "")),
-                str(data.get("base_state", "")) or None,
-                repo=self.picker_repo(),
-            )
-        except core.BranchError as err:
-            return jsonify({"ok": False, "error": str(err)})
-        return jsonify({"ok": True, **result})
-
-    @extension_endpoint("stash-badge-set", ["POST"])
-    def stash_badge_set(self) -> Response:
-        """POST endpoint: set a readiness badge's manual
-        override to the explicit state the page settled
-        on after debouncing taps (red/yellow/green/na, or
-        auto to clear). A check change, so it touches
-        the stash log and sends the stash to the bottom
-        of the queue (Marvin, 2026-12-23)."""
-        data = request.get_json(force=True)
-        try:
-            result = core.stash_badge_set(
-                str(data.get("name", "")),
-                str(data.get("badge", "")),
-                str(data.get("state", "")) or None,
-                repo=self.picker_repo(),
-            )
-        except core.BranchError as err:
-            return jsonify({"ok": False, "error": str(err)})
-        return jsonify({"ok": True, **result})
-
     @extension_endpoint
-    def stash_checks_config(self) -> Response:
-        """GET endpoint: the configured check definitions
-        (the global tree every stash's checklist uses)."""
+    def stash_todos_config(self) -> Response:
+        """GET endpoint: the flat possible-todos list."""
         return jsonify(
-            {"ok": True, "checks": core.stash_check_definitions()}
+            {"ok": True, "todos": core.stash_todo_definitions()}
         )
 
-    @extension_endpoint("stash-check-add", ["POST"])
-    def stash_check_add(self) -> Response:
-        """POST endpoint: add one check definition (name,
-        description, parent; parent blank = top level)."""
+    @extension_endpoint("stash-todo-definition-add", ["POST"])
+    def stash_todo_definition_add(self) -> Response:
+        """POST endpoint: add one possible todo (name,
+        description)."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_add(
+            result = core.stash_todo_definition_add(
                 str(data.get("name", "")),
                 str(data.get("description", "")),
-                str(data.get("parent_id", "")) or None,
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-check-edit", ["POST"])
-    def stash_check_edit(self) -> Response:
-        """POST endpoint: edit one check definition's name,
-        description, or parent."""
+    @extension_endpoint("stash-todo-definition-edit", ["POST"])
+    def stash_todo_definition_edit(self) -> Response:
+        """POST endpoint: edit one possible todo's name or
+        description."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_edit(
-                str(data.get("check_id", "")),
+            result = core.stash_todo_definition_edit(
+                str(data.get("todo_id", "")),
                 str(data.get("name", "")),
                 str(data.get("description", "")),
-                str(data.get("parent_id", "")) or None,
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-check-delete", ["POST"])
-    def stash_check_delete(self) -> Response:
-        """POST endpoint: delete one check definition; its
-        children move up to its parent."""
+    @extension_endpoint("stash-todo-definition-delete", ["POST"])
+    def stash_todo_definition_delete(self) -> Response:
+        """POST endpoint: delete one possible todo; it
+        leaves every stash's badges with it."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_delete(
-                str(data.get("check_id", ""))
+            result = core.stash_todo_definition_delete(
+                str(data.get("todo_id", ""))
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-check-set-status", ["POST"])
-    def stash_check_set_status(self) -> Response:
-        """POST endpoint: set Marvin's status on one leaf
-        check for one stash (by name), the explicit state
-        the page settled on after debouncing taps. A
-        check change, so it touches the stash log and
-        sends the stash to the bottom of the queue
-        (Marvin, 2026-12-23)."""
+    @extension_endpoint("stash-todo-add", ["POST"])
+    def stash_todo_add(self) -> Response:
+        """POST endpoint: Marvin adds a todo to a stash
+        from the dropdown; it lands as a red badge and
+        touches the stash to the queue bottom."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_set_status(
+            result = core.stash_todo_add(
                 str(data.get("name", "")),
-                str(data.get("check_id", "")),
-                str(data.get("status", "")) or None,
+                str(data.get("todo_id", "")),
                 repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-check-set-muse-status", ["POST"])
-    def stash_check_set_muse_status(self) -> Response:
-        """POST endpoint: set Muse's status on one leaf
-        check for one stash (by name) -- the second badge.
-        Muse changes only her own status, never Marvin's;
-        his all-green makes a stash ready to apply/commit.
-        No repo is passed: Muse's sets never touch the
-        stash log, so they never reorder Marvin's queue."""
+    @extension_endpoint("stash-todo-remove", ["POST"])
+    def stash_todo_remove(self) -> Response:
+        """POST endpoint: Marvin taps a todo badge; it
+        leaves the stash, returns to the dropdown, and
+        touches the stash to the queue bottom."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_set_muse_status(
+            result = core.stash_todo_remove(
                 str(data.get("name", "")),
-                str(data.get("check_id", "")),
-                str(data.get("status", "")) or None,
+                str(data.get("todo_id", "")),
+                repo=self.picker_repo(),
             )
         except core.BranchError as err:
             return jsonify({"ok": False, "error": str(err)})
         return jsonify({"ok": True, **result})
 
-    @extension_endpoint("stash-check-set-message", ["POST"])
-    def stash_check_set_message(self) -> Response:
-        """POST endpoint: store one leaf check's short message
-        (<= 200 characters) for one stash (by name). Save
-        message / Send to Muse is a check change, so it
-        touches the stash log and sends the stash to the
-        bottom of the queue (Marvin, 2026-12-23)."""
+    @extension_endpoint("stash-todo-set-note", ["POST"])
+    def stash_todo_set_note(self) -> Response:
+        """POST endpoint: store the stash's message-box
+        note. Send to Muse stamps it and touches the
+        stash to the queue bottom; there is no Save
+        button (Marvin, 2026-12-24)."""
         data = request.get_json(force=True)
         try:
-            result = core.stash_check_set_message(
+            result = core.stash_todo_set_note(
                 str(data.get("name", "")),
-                str(data.get("check_id", "")),
-                str(data.get("message", "")),
+                str(data.get("note", "")),
                 stamp=str(data.get("stamp", "")) or None,
                 repo=self.picker_repo(),
             )
