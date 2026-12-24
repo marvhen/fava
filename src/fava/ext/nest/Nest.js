@@ -2783,7 +2783,12 @@ export default {
                 return;
               }
               if (res.ok) {
-                setExpanded(editor, false);
+                // Do not collapse the editor here (Marvin,
+                // 2026-12-24): it stays open with the busy
+                // spinner visible while the stash switches
+                // to the next one, so the wait is seen. The
+                // async refresh swap replaces this DOM, so
+                // the editor closes with the switch itself.
                 // The sent stash goes to the bottom of
                 // the queue; switch to the stash now at
                 // the top of the list, solo (Marvin,
@@ -2799,7 +2804,10 @@ export default {
                   .then(() => {
                     const top = firstStashName(stashName);
                     if (!top) {
+                      // No switch coming (only stash): the
+                      // wait is over, so collapse as before.
                       restoreBusy();
+                      setExpanded(editor, false);
                       say("Sent to Muse");
                       return;
                     }
