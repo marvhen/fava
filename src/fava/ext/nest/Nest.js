@@ -98,6 +98,21 @@ export default {
     // 2026-12-23).
     spinStop();
 
+    // Init must wire a given #bp-root only once. Apply &
+    // Commit changes ledger files, so fava's auto-reload
+    // (5-second changed poll) can re-render the article
+    // and call onExtensionPageLoad again while Nest's own
+    // async refresh is also swapping the root and
+    // re-wiring -- init then ran twice on the same DOM,
+    // every toggle handler fired twice per tap, and the
+    // next stash's cards would not expand until a page
+    // reload (Marvin, 2026-12-25). A fresh root from
+    // either path carries no mark and wires normally;
+    // the mark is set at the end of init, so an init
+    // that throws can still be retried by the next call.
+    const nestRoot = document.getElementById("bp-root");
+    if (nestRoot?.dataset.bpWired) return;
+
     // Async refresh (Marvin, 2026-12-23): operations used to
     // end in a full page reload. Instead fetch the page,
     // swap only the Nest root (#bp-root) for the fresh
@@ -154,7 +169,27 @@ export default {
           );
           const fresh = parsed.getElementById("bp-root");
           if (!fresh) throw new Error("no Nest root");
-          root.replaceWith(document.importNode(fresh, true));
+          // Swap the root currently in the document, not
+          // the one captured before the fetch: fava's
+          // auto-reload may have replaced the article
+          // (and wired its fresh root) while this fetch
+          // was in flight, leaving the captured root
+          // detached -- replaceWith on it swapped nothing
+          // visible, and the initNest that followed wired
+          // fava's DOM a second time (Marvin, 2026-12-25).
+          // This fetch is the fresher render, so it wins
+          // either way; with no root in the document the
+          // user has navigated away and there is nothing
+          // to refresh.
+          const currentRoot =
+            document.getElementById("bp-root");
+          if (!currentRoot) {
+            spinStop();
+            return true;
+          }
+          currentRoot.replaceWith(
+            document.importNode(fresh, true),
+          );
           initNest();
           const solo = new URLSearchParams(
             window.location.search,
@@ -5964,6 +5999,9 @@ export default {
           });
       });
     }
+    // Wired: a second init on this same root stands down
+    // (see the guard at the top of initNest).
+    if (nestRoot) nestRoot.dataset.bpWired = "1";
     };
     initNest();
   },
