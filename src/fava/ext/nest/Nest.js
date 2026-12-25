@@ -2038,6 +2038,7 @@ export default {
       }
       const renderList = () => {
         panel.replaceChildren();
+        const rowsById = new Map();
         const hint = document.createElement("div");
         hint.className = "bp-meta";
         hint.textContent =
@@ -2052,7 +2053,12 @@ export default {
         const addRow = document.createElement("div");
         addRow.className = "bp-todo-config-row";
         addRow.append(addBtn);
-        for (const definition of definitions) {
+        // Existing todos listed A-Z, case-insensitive,
+        // like the dropdown (Marvin, 2026-12-25).
+        const sorted = [...definitions].sort((a, b) =>
+          a.name.toLowerCase().localeCompare(
+            b.name.toLowerCase()));
+        for (const definition of sorted) {
           const row = document.createElement("div");
           row.className = "bp-todo-config-row";
           const name = document.createElement("span");
@@ -2108,16 +2114,18 @@ export default {
                 });
             }),
           );
+          rowsById.set(definition.id, row);
           panel.append(row);
         }
         // The Add todo button sits at the bottom of the
         // list, just before the text boxes for adding
-        // (Marvin, 2026-12-24): showForm appends its form
+        // (Marvin, 2026-12-24): showForm puts its form
         // right after this row.
         panel.append(addRow);
+        return { addRow, rowsById };
       };
       const showForm = (initial) => {
-        renderList();
+        const { addRow, rowsById } = renderList();
         const form = document.createElement("div");
         form.className = "bp-todo-config-form";
         const mkField = (labelText, control) => {
@@ -2183,7 +2191,14 @@ export default {
           mkField("Description", descInput),
           row,
         );
-        panel.append(form);
+        // The form opens directly below the button
+        // clicked (Marvin, 2026-12-25): below that
+        // todo's row for Edit, below the Add todo
+        // button for Add.
+        const anchor = initial.id
+          ? rowsById.get(initial.id) ?? addRow
+          : addRow;
+        anchor.after(form);
       };
       renderList();
     };

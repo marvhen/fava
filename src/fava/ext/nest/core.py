@@ -1987,8 +1987,9 @@ def stash_todos(entry: dict) -> dict:
                 }
             )
     # The dropdown is sorted A-Z (Marvin, 2026-12-24),
-    # case-insensitive by name. Badges and the Edit
-    # todos list keep definition order.
+    # case-insensitive by name, and so is the Edit
+    # todos list (2026-12-25, sorted in Nest.js).
+    # Badges keep definition order.
     available.sort(key=lambda d: d["name"].casefold())
     return {
         "todos": todos,
