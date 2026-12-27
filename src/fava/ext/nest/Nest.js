@@ -31,7 +31,13 @@ export default {
     // link that triggers an operation/reload shows a spinner
     // and locks itself while the work runs, restored on
     // completion or error; a second tap while busy is ignored
-    // (busy() returns null and the caller stands down).
+    // (busy() returns null and the caller stands down). With
+    // no element to spin -- callers that pass none, and iOS
+    // Safari, where tapping a button does not focus it, so
+    // activeElement is the body -- busy() returns a no-op
+    // restore instead: the spinner is decoration, never a
+    // gate on the operation (Marvin, 2026-12-27: Move to
+    // Stash silently did nothing on his phone).
     const busy = (el) => {
       const target =
         el instanceof HTMLElement
@@ -41,7 +47,8 @@ export default {
                 document.activeElement instanceof HTMLAnchorElement)
             ? document.activeElement
             : null;
-      if (!target || target.dataset.bpBusy) return null;
+      if (!target) return () => {};
+      if (target.dataset.bpBusy) return null;
       target.dataset.bpBusy = "1";
       target.classList.add("bp-busy");
       target.setAttribute("aria-busy", "true");
@@ -1844,6 +1851,7 @@ export default {
               setStashParam(name);
             }
           },
+          form.querySelector(".bp-submit"),
         );
       };
       // The reason buttons set the name's leading reason
@@ -2739,6 +2747,8 @@ export default {
             target,
           },
           "Moving the file…",
+          null,
+          form.querySelector(".bp-submit"),
         );
       });
       form.querySelector(".bp-cancel")?.addEventListener("click", () => {
@@ -2923,6 +2933,8 @@ export default {
             new_path: newPath,
           },
           "Renaming the file in the stash…",
+          null,
+          form.querySelector(".bp-submit"),
         );
       };
       form.querySelector(".bp-submit")?.addEventListener("click", submit);
