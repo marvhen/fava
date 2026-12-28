@@ -63,7 +63,7 @@
   a.sh-letter { color: #333; }
   a.sh-payee-row { padding-left: 30px; }
   button.sh-row-act { font-family: inherit; }
-  .sh-search-kinds { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .sh-search-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: center; }
   .sh-search-kinds .sh-kind-label { font-size: 13px; color: #666; }
   #sh-rename-box[hidden], .sh-regex[hidden] { display: none; }
   /* Existing layout unchanged; the previewer sits below
@@ -83,9 +83,10 @@
 
 <p class="sh-meta">
   This book's payees first, inside A–Z letter folders; open a letter,
-  pick a payee to see its documents, pick a document to preview it.
-  The search box filters payees by name by default; Full path searches
-  every file by name or path. Open or download from a file's row, or
+  pick a payee, then a year folder, then a document to preview it.
+  The search box filters payees by name at the payee list and files
+  by name inside a payee or year; Path filter searches every file
+  by name or path. Open or download from a file's row, or
   Rename beside them to rename/move it in place.
   Browse repo is the explicit way to b/, t/, and the rest of the tree.
   A tracked file renames staged (git mv) on <b>{{ data["branch"] }}</b>;
@@ -104,7 +105,8 @@
   <div class="sh-search-kinds">
     <span class="sh-kind-label">Search:</span>
     <button type="button" id="sh-search-payee" class="sh-mode sh-mode-on" aria-pressed="true">Payee filter</button>
-    <button type="button" id="sh-search-path" class="sh-mode" aria-pressed="false">Full path</button>
+    <button type="button" id="sh-search-file" class="sh-mode" aria-pressed="false">File filter</button>
+    <button type="button" id="sh-search-path" class="sh-mode" aria-pressed="false">Path filter</button>
   </div>
   <div class="sh-search-row">
     <input type="text" id="sh-search" class="sh-search" placeholder="Filter payees by name" autocomplete="off">
