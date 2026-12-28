@@ -35,7 +35,13 @@
   .sh-row.sh-picked { background: hsla(203, 100%, 50%, 0.22); }
   a.sh-row-name { flex: 1 1 auto; min-width: 0; color: #222; text-decoration: none; overflow-wrap: anywhere; word-break: break-all; cursor: pointer; padding: 2px 0; }
   .sh-row-acts { flex: 0 0 auto; white-space: nowrap; }
-  a.sh-row-act { display: inline-block; padding: 4px 10px; margin-left: 6px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; text-decoration: none; cursor: pointer; }
+  /* Open/Download are anchors, Rename is a button; one
+     shared rule so all three match exactly (Marvin,
+     2026-12-28). line-height and font-family are explicit
+     because a button does not inherit them the way an
+     anchor does. */
+  .sh-row-act { display: inline-block; box-sizing: border-box; padding: 4px 10px; margin-left: 6px; font-family: inherit; font-size: 13px; line-height: 1.4; text-align: center; vertical-align: baseline; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; text-decoration: none; cursor: pointer; }
+  button.sh-row-act { appearance: none; -webkit-appearance: none; }
   .sh-row-meta { color: #666; font-weight: normal; }
   .sh-picked-name { font-size: 13px; margin: 8px 0 4px; overflow-wrap: anywhere; word-break: break-all; }
   .sh-path-label { display: block; font-size: 12px; margin: 6px 0 2px; }
@@ -73,7 +79,6 @@
   .sh-group { display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box; padding: 6px 14px; font-size: 13px; line-height: normal; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; white-space: nowrap; }
   .sh-group:has(input:checked) { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
   .sh-group input { margin: 0; cursor: pointer; }
-  button.sh-row-act { font-family: inherit; }
   .sh-search-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: stretch; }
   .sh-search-kinds .sh-kind-label { display: inline-flex; align-items: center; }
   .sh-search-kinds .sh-kind-label { font-size: 13px; color: #666; }
