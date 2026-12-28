@@ -55,7 +55,7 @@
      default view; Browse repo is the explicit way to
      b/, t/, and the rest of the tree. */
   .sh-modes { display: flex; gap: 6px; margin-bottom: 6px; }
-  .sh-mode { padding: 6px 14px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
+  .sh-mode { box-sizing: border-box; padding: 6px 14px; font-size: 13px; line-height: normal; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
   .sh-mode.sh-mode-on { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
   /* A-Z groups are dynamic folders (Marvin, 2026-12-28):
      tapping a letter navigates into it, like a year folder
@@ -66,11 +66,16 @@
   a.sh-letter { color: #333; }
   a.sh-payee-row { padding-left: 30px; }
   .sh-group-head { font-weight: bold; color: #333; background: #f7f7f7; }
-  .sh-group { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; white-space: nowrap; }
+  /* Same height as the .sh-mode filter buttons beside it
+     (Marvin, 2026-12-28): identical vertical padding, font
+     size, border, and box-sizing, and the row stretches
+     items to one height. */
+  .sh-group { display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box; padding: 6px 14px; font-size: 13px; line-height: normal; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; white-space: nowrap; }
   .sh-group:has(input:checked) { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
   .sh-group input { margin: 0; cursor: pointer; }
   button.sh-row-act { font-family: inherit; }
-  .sh-search-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .sh-search-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: stretch; }
+  .sh-search-kinds .sh-kind-label { display: inline-flex; align-items: center; }
   .sh-search-kinds .sh-kind-label { font-size: 13px; color: #666; }
   #sh-rename-box[hidden], .sh-regex[hidden] { display: none; }
   /* Existing layout unchanged; the previewer sits below
