@@ -14,6 +14,10 @@ export default {
     const newPathBox = document.getElementById("sh-new-path");
     const renameBtn = document.getElementById("sh-rename");
     const clearBtn = document.getElementById("sh-clear");
+    const modePayeesBtn = document.getElementById("sh-mode-payees");
+    const modeBrowseBtn = document.getElementById("sh-mode-browse");
+    const preview = document.getElementById("sh-preview");
+    const card = document.getElementById("sh-card");
     if (
       !(search instanceof HTMLInputElement) ||
       !(regexBox instanceof HTMLInputElement) ||
@@ -24,7 +28,10 @@ export default {
       !(picked instanceof HTMLElement) ||
       !(newPathBox instanceof HTMLTextAreaElement) ||
       !(renameBtn instanceof HTMLButtonElement) ||
-      !(clearBtn instanceof HTMLButtonElement)
+      !(clearBtn instanceof HTMLButtonElement) ||
+      !(modePayeesBtn instanceof HTMLButtonElement) ||
+      !(modeBrowseBtn instanceof HTMLButtonElement) ||
+      !(preview instanceof HTMLElement)
     ) {
       return;
     }
@@ -56,6 +63,20 @@ export default {
     let pickedPath = "";
     let folder = ""; // "" is the repo root
     let cap = PAGE;
+    // Payees first (Marvin, 2026-12-28): the page opens on
+    // this book's payee folders (f/<book>/<Payee>/), grouped
+    // A-Z; browsing b/, t/, or the repo root is the explicit
+    // "Browse repo" mode, not the default. The book prefix
+    // comes from the template (ledger stem minus year); the
+    // URL segment (mb26) is the fallback.
+    let mode = "payees"; // "payees" | "browse"
+    let payee = null; // selected payee folder name, or null
+    const book =
+      (card instanceof HTMLElement && card.dataset.book) ||
+      (location.pathname.split("/").filter(Boolean)[0] ?? "").replace(
+        /(All|\d+)$/,
+        "",
+      );
 
     const syncRename = () => {
       const next = newPathBox.value.replace(/[\r\n]+/g, "").trim();
@@ -64,11 +85,90 @@ export default {
       newPathBox.disabled = !pickedPath;
     };
 
+    // Document previewer (Marvin, 2026-12-28), modeled on
+    // fava's own documents page (DocumentPreview.svelte):
+    // PDF in an <object>, images in an <img>, HTML in a
+    // sandboxed <iframe>, plain text as text. The pane sits
+    // below the existing layout in desktop and mobile alike
+    // (Marvin, 2026-12-28; template CSS). Bytes come from the
+    // existing `file`
+    // endpoint, so HEIC arrives as JPEG like Open does.
+    const TEXT_EXTS = new Set([
+      "bean", "csv", "json", "log", "md", "ps1", "py", "qfx",
+      "sh", "txt", "xml", "yaml", "yml",
+    ]);
+    const IMAGE_EXTS = new Set([
+      "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg",
+      "png", "svg", "webp",
+    ]);
+    const fileUrl = (path, download) =>
+      `file?path=${encodeURIComponent(path)}` +
+      (download ? "&download=1" : "");
+    const renderPreview = () => {
+      preview.replaceChildren();
+      if (!pickedPath) {
+        const hint = document.createElement("div");
+        hint.className = "sh-preview-hint";
+        hint.textContent = "Pick a document to preview it here.";
+        preview.append(hint);
+        return;
+      }
+      const ext = (pickedPath.split(".").pop() ?? "").toLowerCase();
+      const url = fileUrl(pickedPath, false);
+      if (ext === "pdf") {
+        const obj = document.createElement("object");
+        obj.title = pickedPath;
+        obj.data = url;
+        obj.className = "sh-preview-frame";
+        preview.append(obj);
+      } else if (IMAGE_EXTS.has(ext)) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = pickedPath;
+        img.className = "sh-preview-img";
+        preview.append(img);
+      } else if (ext === "html" || ext === "htm") {
+        const frame = document.createElement("iframe");
+        frame.src = url;
+        frame.title = pickedPath;
+        frame.setAttribute("sandbox", "");
+        frame.className = "sh-preview-frame";
+        preview.append(frame);
+      } else if (TEXT_EXTS.has(ext)) {
+        const pre = document.createElement("pre");
+        pre.className = "sh-preview-text";
+        pre.textContent = "Loading…";
+        preview.append(pre);
+        const wanted = pickedPath;
+        fetch(url)
+          .then((res) => res.text())
+          .then((text) => {
+            if (pickedPath !== wanted) return;
+            pre.textContent =
+              text.length > 200000
+                ? `${text.slice(0, 200000)}\n… (truncated)`
+                : text;
+          })
+          .catch(() => {
+            if (pickedPath === wanted) {
+              pre.textContent = "Could not load the preview.";
+            }
+          });
+      } else {
+        const hint = document.createElement("div");
+        hint.className = "sh-preview-hint";
+        hint.textContent =
+          `No preview for .${ext} files — use Open or Download.`;
+        preview.append(hint);
+      }
+    };
+
     const pick = (path) => {
       pickedPath = path;
       picked.textContent = path;
       newPathBox.value = path;
       syncRename();
+      renderPreview();
       render();
     };
 
@@ -79,9 +179,7 @@ export default {
     // instead of opening/downloading them (Nest, 2026-12-13).
     const fileAction = (path, text, download) => {
       const a = document.createElement("a");
-      a.href =
-        `file?path=${encodeURIComponent(path)}` +
-        (download ? "&download=1" : "");
+      a.href = fileUrl(path, download);
       a.className = "sh-row-act";
       a.textContent = text;
       a.setAttribute("data-remote", "");
@@ -118,7 +216,7 @@ export default {
 
     const renderCrumbs = () => {
       crumbs.replaceChildren();
-      if (search.value.trim()) return;
+      if (search.value.trim() || mode !== "browse") return;
       const parts = folder ? folder.split("/") : [];
       const addCrumb = (label, target) => {
         const a = document.createElement("a");
@@ -196,6 +294,109 @@ export default {
       moreBtn.hidden = total <= cap;
     };
 
+    // Payee folders of this book: f/<book>/<Payee>/... The
+    // two-digit year folders (f/mb/26, the documents root)
+    // are not payees. Files directly under f/<book>/, if
+    // any ever appear, group under "(book root)".
+    const payeeCounts = () => {
+      const prefix = `f/${book}/`;
+      const counts = new Map();
+      for (const p of files) {
+        if (!p.startsWith(prefix)) continue;
+        const rest = p.slice(prefix.length);
+        const slash = rest.indexOf("/");
+        if (slash === -1) {
+          counts.set("(book root)", (counts.get("(book root)") ?? 0) + 1);
+          continue;
+        }
+        const name = rest.slice(0, slash);
+        if (/^\d{2}$/.test(name)) continue;
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      return counts;
+    };
+
+    const renderPayees = () => {
+      if (payee !== null) {
+        renderPayeeDocs();
+        return;
+      }
+      const counts = payeeCounts();
+      const names = [...counts.keys()].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: "base" }),
+      );
+      count.textContent =
+        `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+        `in f/${book}/ — pick one, or search above.`;
+      moreBtn.hidden = true;
+      let letter = null;
+      for (const name of names) {
+        const initial = /^[a-z]/i.test(name)
+          ? name[0].toUpperCase()
+          : "#";
+        if (initial !== letter) {
+          letter = initial;
+          const head = document.createElement("div");
+          head.className = "sh-letter";
+          head.id = `sh-letter-${letter}`;
+          head.textContent = letter;
+          results.append(head);
+        }
+        const row = document.createElement("a");
+        row.href = "#";
+        row.className = "sh-row sh-folder";
+        const n = counts.get(name);
+        row.append(
+          document.createTextNode(`${name} `),
+          Object.assign(document.createElement("span"), {
+            className: "sh-row-meta",
+            textContent: `(${n} file${n === 1 ? "" : "s"})`,
+          }),
+        );
+        row.addEventListener("click", (event) => {
+          event.preventDefault();
+          payee = name;
+          cap = PAGE;
+          render();
+        });
+        results.append(row);
+      }
+      if (!names.length) {
+        count.textContent = `No payee folders under f/${book}/.`;
+      }
+    };
+
+    const renderPayeeDocs = () => {
+      const prefix =
+        payee === "(book root)" ? `f/${book}/` : `f/${book}/${payee}/`;
+      const docs = files
+        .filter((p) => {
+          if (!p.startsWith(prefix)) return false;
+          if (payee !== "(book root)") return true;
+          return !p.slice(prefix.length).includes("/");
+        })
+        .sort((a, b) => a.localeCompare(b));
+      count.textContent =
+        `${docs.length} file${docs.length === 1 ? "" : "s"} ` +
+        `for ${payee}` +
+        (docs.length > cap ? ` (showing first ${cap})` : "");
+      const back = document.createElement("a");
+      back.href = "#";
+      back.className = "sh-row sh-folder";
+      back.textContent = "← All payees";
+      back.addEventListener("click", (event) => {
+        event.preventDefault();
+        payee = null;
+        cap = PAGE;
+        render();
+      });
+      results.append(back);
+      for (const p of docs.slice(0, cap)) {
+        results.append(fileRow(p, p.slice(prefix.length)));
+      }
+      moreBtn.hidden = docs.length <= cap;
+    };
+
     const renderSearch = (query, regex) => {
       const words = regex ? null : query.split(/\s+/);
       const matches = files.filter((p) =>
@@ -244,6 +445,8 @@ export default {
       renderCrumbs();
       if (raw) {
         renderSearch(regex ? raw : raw.toLowerCase(), regex);
+      } else if (mode === "payees") {
+        renderPayees();
       } else {
         renderBrowse();
       }
@@ -273,6 +476,31 @@ export default {
       render();
       search.focus();
     });
+    const syncMode = () => {
+      modePayeesBtn.classList.toggle("sh-mode-on", mode === "payees");
+      modeBrowseBtn.classList.toggle("sh-mode-on", mode === "browse");
+      modePayeesBtn.setAttribute(
+        "aria-pressed",
+        mode === "payees" ? "true" : "false",
+      );
+      modeBrowseBtn.setAttribute(
+        "aria-pressed",
+        mode === "browse" ? "true" : "false",
+      );
+    };
+    modePayeesBtn.addEventListener("click", () => {
+      mode = "payees";
+      cap = PAGE;
+      syncMode();
+      render();
+    });
+    modeBrowseBtn.addEventListener("click", () => {
+      mode = "browse";
+      folder = "";
+      cap = PAGE;
+      syncMode();
+      render();
+    });
     moreBtn.addEventListener("click", () => {
       cap += PAGE;
       render();
@@ -283,6 +511,7 @@ export default {
       picked.textContent = "No file picked yet.";
       newPathBox.value = "";
       syncRename();
+      renderPreview();
       render();
     });
     renameBtn.addEventListener("click", () => {
@@ -316,6 +545,7 @@ export default {
           picked.textContent = "No file picked yet.";
           newPathBox.value = "";
           syncRename();
+          renderPreview();
           loadFiles();
         })
         .catch(() => {
@@ -325,6 +555,8 @@ export default {
     });
 
     syncRename();
+    syncMode();
+    renderPreview();
     loadFiles();
   },
 };

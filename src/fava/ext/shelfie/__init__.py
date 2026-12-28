@@ -5,6 +5,12 @@ full-featured file management system for the repo, as its
 own extension rather than part of Nest). It grows one
 capability at a time; the first is browse the folders and search any file in the
 repo by name and rename/move it in place -- including a
+clean tracked document. Since 2026-12-28 the page opens
+on the current book's payee folders (f/<book>/), grouped
+A-Z, with a document previewer below the existing layout
+(desktop and mobile), modeled on fava's documents page;
+browsing the
+whole repo tree is an explicit mode. Renaming covers a
 clean tracked document, which neither Nest's change
 cards nor a phone git client could rename without cloning
 the whole repo.
@@ -66,8 +72,16 @@ class Shelfie(FavaExtensionBase):
         return Path(self.ledger.beancount_file_path).resolve().parent.parent
 
     def shelfie_data(self) -> dict[str, Any]:
-        """Template data: the current branch, for context."""
-        return {"branch": core.current_branch(self.repo_path())}
+        """Template data: the current branch, for context,
+        and this book's prefix (ledger stem minus the year,
+        e.g. mb26 -> mb) so the page can open on the book's
+        payee folders f/<book>/ (Marvin, 2026-12-28)."""
+        stem = Path(self.ledger.beancount_file_path).stem
+        book = stem.removesuffix("All").rstrip("0123456789")
+        return {
+            "branch": core.current_branch(self.repo_path()),
+            "book": book,
+        }
 
     @extension_endpoint
     def files(self) -> Response:
