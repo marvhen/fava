@@ -20,6 +20,7 @@ export default {
     const searchFileBtn = document.getElementById("sh-search-file");
     const searchPathBtn = document.getElementById("sh-search-path");
     const regexLabel = document.getElementById("sh-regex-label");
+    const groupBox = document.getElementById("sh-group");
     const renameBox = document.getElementById("sh-rename-box");
     const cancelRenameBtn = document.getElementById("sh-rename-cancel");
     const preview = document.getElementById("sh-preview");
@@ -42,7 +43,8 @@ export default {
       !(searchPathBtn instanceof HTMLButtonElement) ||
       !(renameBox instanceof HTMLElement) ||
       !(cancelRenameBtn instanceof HTMLButtonElement) ||
-      !(preview instanceof HTMLElement)
+      !(preview instanceof HTMLElement) ||
+      !(groupBox instanceof HTMLInputElement)
     ) {
       return;
     }
@@ -89,11 +91,19 @@ export default {
     // payee's year list, then to all payees.
     let year = null; // selected year folder, or null
     // A-Z groups are dynamic folders (Marvin, 2026-12-28):
-    // letter rows expand/collapse in place, payee folders
-    // live inside them. All collapsed by default; going
-    // back from a payee's documents reopens its letter.
-    const expandedLetters = new Set();
-    const filterCollapsed = new Set();
+    // tapping a letter navigates into it, like tapping a
+    // year inside a payee -- no expand-in-place. Back chain:
+    // year -> payee (years) -> letter (payees) -> letters.
+    // The Group checkbox (Marvin, 2026-12-28, checked by
+    // default) controls whether the A-Z and year groupings
+    // are shown at all; unchecked, the raw list appears --
+    // flat payees at the top, flat files inside a payee.
+    // Unchecking drops the grouping layer the user is
+    // inside (letter -> raw payees, year -> the payee's raw
+    // files); rechecking restores the grouping at that
+    // level. Filter results follow the same rule: group
+    // headings over matches when checked, flat when not.
+    let letter = null; // selected A-Z letter folder, or null
     // Search kinds (Marvin, 2026-12-28): "payee filter"
     // filters the payee list by name and is the default at
     // the payee list; "file filter" filters files by name
@@ -366,8 +376,46 @@ export default {
       /^[a-z]/i.test(name) ? name[0].toUpperCase() : "#";
 
     // filterWords: null for the plain list, else the payee
-    // filter's words -- matching payees show inside their
-    // letter folders, auto-expanded (Marvin, 2026-12-28).
+    // filter's words. Grouped plain list: letter folders,
+    // or one letter's payees when navigated in. Grouped
+    // filter: matches under letter headings. Ungrouped:
+    // the raw payee list either way.
+    const payeeRow = (name, counts, indented) => {
+      const row = document.createElement("a");
+      row.href = "#";
+      row.className =
+        "sh-row sh-folder" + (indented ? " sh-payee-row" : "");
+      const n = counts.get(name);
+      row.append(
+        document.createTextNode(`${name} `),
+        Object.assign(document.createElement("span"), {
+          className: "sh-row-meta",
+          textContent: `(${n} file${n === 1 ? "" : "s"})`,
+        }),
+      );
+      row.addEventListener("click", (event) => {
+        event.preventDefault();
+        payee = name;
+        letter = letterOf(name);
+        year = null;
+        mode = "payees";
+        search.value = "";
+        searchKind = "file";
+        cap = PAGE;
+        syncMode();
+        syncSearchKind();
+        render();
+      });
+      return row;
+    };
+
+    const groupHead = (text) => {
+      const head = document.createElement("div");
+      head.className = "sh-row sh-group-head";
+      head.textContent = text;
+      return head;
+    };
+
     const renderPayees = (filterWords = null) => {
       if (payee !== null && !filterWords) {
         renderPayeeDocs();
@@ -381,40 +429,72 @@ export default {
         names = names.filter((name) =>
           filterWords.every((w) => name.toLowerCase().includes(w)),
         );
+      } else if (groupBox.checked && letter !== null) {
+        names = names.filter((name) => letterOf(name) === letter);
       }
-      const groups = new Map(); // letter -> [payee names]
-      for (const name of names) {
-        const letter = letterOf(name);
-        if (!groups.has(letter)) groups.set(letter, []);
-        groups.get(letter).push(name);
-      }
-      count.textContent = filterWords
-        ? `${names.length} payee${names.length === 1 ? "" : "s"} ` +
-          `match the filter in f/${book}/.`
-        : `${names.length} payee${names.length === 1 ? "" : "s"} ` +
-          `in f/${book}/ — open a letter, or filter above.`;
       moreBtn.hidden = true;
       if (!names.length) {
         count.textContent = filterWords
           ? "No payees match the filter."
           : `No payee folders under f/${book}/.`;
+        if (!filterWords && groupBox.checked && letter !== null) {
+          results.append(backRow("← All payees", goLetters));
+        }
         return;
       }
-      for (const [letter, groupNames] of groups) {
-        const expanded = filterWords
-          ? !filterCollapsed.has(letter)
-          : expandedLetters.has(letter);
+      if (!groupBox.checked) {
+        count.textContent = filterWords
+          ? `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+            `match the filter in f/${book}/.`
+          : `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+            `in f/${book}/.`;
+        for (const name of names) {
+          results.append(payeeRow(name, counts, false));
+        }
+        return;
+      }
+      const groups = new Map(); // letter -> [payee names]
+      for (const name of names) {
+        const l = letterOf(name);
+        if (!groups.has(l)) groups.set(l, []);
+        groups.get(l).push(name);
+      }
+      if (filterWords) {
+        count.textContent =
+          `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+          `match the filter in f/${book}/.`;
+        for (const [l, groupNames] of groups) {
+          results.append(groupHead(`${l}/`));
+          for (const name of groupNames) {
+            results.append(payeeRow(name, counts, true));
+          }
+        }
+        return;
+      }
+      if (letter !== null) {
+        count.textContent =
+          `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+          `under ${letter} in f/${book}/.`;
+        results.append(backRow("← All payees", goLetters));
+        for (const name of names) {
+          results.append(payeeRow(name, counts, false));
+        }
+        return;
+      }
+      count.textContent =
+        `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+        `in f/${book}/ — open a letter, or filter above.`;
+      for (const [l, groupNames] of groups) {
         const fileTotal = groupNames.reduce(
           (sum, name) => sum + counts.get(name),
           0,
         );
-        const head = document.createElement("a");
-        head.href = "#";
-        head.className = "sh-row sh-folder sh-letter";
-        head.id = `sh-letter-${letter}`;
-        head.setAttribute("aria-expanded", expanded ? "true" : "false");
-        head.append(
-          document.createTextNode(`${expanded ? "▾" : "▸"} ${letter}/ `),
+        const row = document.createElement("a");
+        row.href = "#";
+        row.className = "sh-row sh-folder sh-letter";
+        row.id = `sh-letter-${l}`;
+        row.append(
+          document.createTextNode(`${l}/ `),
           Object.assign(document.createElement("span"), {
             className: "sh-row-meta",
             textContent:
@@ -423,42 +503,16 @@ export default {
               `${fileTotal} file${fileTotal === 1 ? "" : "s"})`,
           }),
         );
-        head.addEventListener("click", (event) => {
+        row.addEventListener("click", (event) => {
           event.preventDefault();
-          const set = filterWords ? filterCollapsed : expandedLetters;
-          if (set.has(letter)) set.delete(letter);
-          else set.add(letter);
+          letter = l;
+          search.value = "";
+          searchKind = "payee";
+          cap = PAGE;
+          syncSearchKind();
           render();
         });
-        results.append(head);
-        if (!expanded) continue;
-        for (const name of groupNames) {
-          const row = document.createElement("a");
-          row.href = "#";
-          row.className = "sh-row sh-folder sh-payee-row";
-          const n = counts.get(name);
-          row.append(
-            document.createTextNode(`${name} `),
-            Object.assign(document.createElement("span"), {
-              className: "sh-row-meta",
-              textContent: `(${n} file${n === 1 ? "" : "s"})`,
-            }),
-          );
-          row.addEventListener("click", (event) => {
-            event.preventDefault();
-            payee = name;
-            year = null;
-            mode = "payees";
-            search.value = "";
-            searchKind = "file";
-            filterCollapsed.clear();
-            cap = PAGE;
-            syncMode();
-            syncSearchKind();
-            render();
-          });
-          results.append(row);
-        }
+        results.append(row);
       }
     };
 
@@ -496,8 +550,8 @@ export default {
       return back;
     };
 
-    const goAllPayees = () => {
-      expandedLetters.add(letterOf(payee));
+    const goLetters = () => {
+      letter = null;
       payee = null;
       year = null;
       search.value = "";
@@ -506,6 +560,23 @@ export default {
       syncSearchKind();
       render();
     };
+
+    // Back from a payee: to its letter's payees when
+    // grouped, else to the raw payee list.
+    const goAllPayees = () => {
+      payee = null;
+      year = null;
+      search.value = "";
+      searchKind = "payee";
+      cap = PAGE;
+      syncSearchKind();
+      render();
+    };
+
+    const payeeBackRow = () =>
+      groupBox.checked && letter !== null
+        ? backRow(`← ${letter}`, goAllPayees)
+        : backRow("← All payees", goAllPayees);
 
     const goPayeeYears = () => {
       year = null;
@@ -521,6 +592,18 @@ export default {
     const renderPayeeDocs = () => {
       const docs = payeeDocs();
       const prefix = payeePrefix();
+      if (!groupBox.checked) {
+        count.textContent =
+          `${docs.length} file${docs.length === 1 ? "" : "s"} ` +
+          `for ${payee}` +
+          (docs.length > cap ? ` (showing first ${cap})` : "");
+        results.append(payeeBackRow());
+        for (const p of docs.slice(0, cap)) {
+          results.append(fileRow(p, p.slice(prefix.length)));
+        }
+        moreBtn.hidden = docs.length <= cap;
+        return;
+      }
       if (year === null) {
         const years = new Map(); // year -> file count
         for (const p of docs) {
@@ -537,7 +620,7 @@ export default {
           `for ${payee} in ${yearNames.length} year` +
           `${yearNames.length === 1 ? "" : "s"} — open a year, ` +
           `or filter above.`;
-        results.append(backRow("← All payees", goAllPayees));
+        results.append(payeeBackRow());
         for (const y of yearNames) {
           const row = document.createElement("a");
           row.href = "#";
@@ -623,12 +706,40 @@ export default {
       if (mode === "payees" && payee !== null) {
         results.append(
           year === null
-            ? backRow("← All payees", goAllPayees)
+            ? payeeBackRow()
             : backRow(`← ${payee}`, goPayeeYears),
         );
       }
-      for (const { path, label } of matches.slice(0, cap)) {
-        results.append(fileRow(path, label));
+      const shown = matches.slice(0, cap);
+      if (
+        groupBox.checked &&
+        mode === "payees" &&
+        payee !== null &&
+        year === null
+      ) {
+        // Matches span the payee's years: year headings
+        // over them, newest first, "No date" last.
+        const byYear = new Map();
+        for (const m of shown) {
+          const y = yearOf(m.path);
+          if (!byYear.has(y)) byYear.set(y, []);
+          byYear.get(y).push(m);
+        }
+        const yearNames = [...byYear.keys()].sort((a, b) => {
+          if (a === "No date") return 1;
+          if (b === "No date") return -1;
+          return b.localeCompare(a);
+        });
+        for (const y of yearNames) {
+          results.append(groupHead(`${y}/`));
+          for (const { path, label } of byYear.get(y)) {
+            results.append(fileRow(path, label));
+          }
+        }
+      } else {
+        for (const { path, label } of shown) {
+          results.append(fileRow(path, label));
+        }
       }
       moreBtn.hidden = matches.length <= cap;
     };
@@ -706,7 +817,19 @@ export default {
 
     search.addEventListener("input", () => {
       cap = PAGE;
-      filterCollapsed.clear();
+      render();
+    });
+    groupBox.addEventListener("change", () => {
+      // Unchecking drops the grouping layer in view:
+      // letter -> raw payees, year -> the payee's raw
+      // files. Rechecking regroups at the current level.
+      if (!groupBox.checked) {
+        letter = null;
+        year = null;
+      } else if (payee !== null) {
+        letter = letterOf(payee);
+      }
+      cap = PAGE;
       render();
     });
     const syncSearchKind = () => {
@@ -741,7 +864,6 @@ export default {
     const pickSearchKind = (kind) => () => {
       searchKind = kind;
       cap = PAGE;
-      filterCollapsed.clear();
       syncSearchKind();
       render();
       search.focus();

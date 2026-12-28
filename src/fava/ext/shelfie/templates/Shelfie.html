@@ -58,10 +58,17 @@
   .sh-mode { padding: 6px 14px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
   .sh-mode.sh-mode-on { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
   /* A-Z groups are dynamic folders (Marvin, 2026-12-28):
-     letter rows expand/collapse, payee folders sit inside
-     them, indented. */
+     tapping a letter navigates into it, like a year folder
+     inside a payee. Filter results show group headings with
+     matches indented under them. The Group checkbox
+     (Marvin, 2026-12-28) turns both groupings off, leaving
+     the raw list. */
   a.sh-letter { color: #333; }
   a.sh-payee-row { padding-left: 30px; }
+  .sh-group-head { font-weight: bold; color: #333; background: #f7f7f7; }
+  .sh-group { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; white-space: nowrap; }
+  .sh-group:has(input:checked) { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
+  .sh-group input { margin: 0; cursor: pointer; }
   button.sh-row-act { font-family: inherit; }
   .sh-search-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; align-items: center; }
   .sh-search-kinds .sh-kind-label { font-size: 13px; color: #666; }
@@ -84,6 +91,8 @@
 <p class="sh-meta">
   This book's payees first, inside A–Z letter folders; open a letter,
   pick a payee, then a year folder, then a document to preview it.
+  Uncheck Group to see the raw payee or file list without the
+  letter and year groupings.
   The search box filters payees by name at the payee list and files
   by name inside a payee or year; Path filter searches every file
   by name or path. Open or download from a file's row, or
@@ -107,6 +116,7 @@
     <button type="button" id="sh-search-payee" class="sh-mode sh-mode-on" aria-pressed="true">Payee filter</button>
     <button type="button" id="sh-search-file" class="sh-mode" aria-pressed="false">File filter</button>
     <button type="button" id="sh-search-path" class="sh-mode" aria-pressed="false">Path filter</button>
+    <label class="sh-group" title="Show the A-Z and year groupings; unchecked shows the raw list"><input type="checkbox" id="sh-group" checked>Group</label>
   </div>
   <div class="sh-search-row">
     <input type="text" id="sh-search" class="sh-search" placeholder="Filter payees by name" autocomplete="off">
