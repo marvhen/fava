@@ -16,6 +16,11 @@ export default {
     const clearBtn = document.getElementById("sh-clear");
     const modePayeesBtn = document.getElementById("sh-mode-payees");
     const modeBrowseBtn = document.getElementById("sh-mode-browse");
+    const searchPayeeBtn = document.getElementById("sh-search-payee");
+    const searchPathBtn = document.getElementById("sh-search-path");
+    const regexLabel = document.getElementById("sh-regex-label");
+    const renameBox = document.getElementById("sh-rename-box");
+    const cancelRenameBtn = document.getElementById("sh-rename-cancel");
     const preview = document.getElementById("sh-preview");
     const card = document.getElementById("sh-card");
     if (
@@ -31,6 +36,10 @@ export default {
       !(clearBtn instanceof HTMLButtonElement) ||
       !(modePayeesBtn instanceof HTMLButtonElement) ||
       !(modeBrowseBtn instanceof HTMLButtonElement) ||
+      !(searchPayeeBtn instanceof HTMLButtonElement) ||
+      !(searchPathBtn instanceof HTMLButtonElement) ||
+      !(renameBox instanceof HTMLElement) ||
+      !(cancelRenameBtn instanceof HTMLButtonElement) ||
       !(preview instanceof HTMLElement)
     ) {
       return;
@@ -71,6 +80,20 @@ export default {
     // URL segment (mb26) is the fallback.
     let mode = "payees"; // "payees" | "browse"
     let payee = null; // selected payee folder name, or null
+    // A-Z groups are dynamic folders (Marvin, 2026-12-28):
+    // letter rows expand/collapse in place, payee folders
+    // live inside them. All collapsed by default; going
+    // back from a payee's documents reopens its letter.
+    const expandedLetters = new Set();
+    const filterCollapsed = new Set();
+    // Search kind (Marvin, 2026-12-28): "payee filter" is
+    // the default -- typing filters the payee list by name.
+    // "Full path" is the explicit option for the old global
+    // word/regex search over every path in the repo.
+    let searchKind = "payee"; // "payee" | "path"
+    // Rename box hidden until a row's Rename button (beside
+    // Open/Download) is clicked (Marvin, 2026-12-28).
+    let renameShown = false;
     const book =
       (card instanceof HTMLElement && card.dataset.book) ||
       (location.pathname.split("/").filter(Boolean)[0] ?? "").replace(
@@ -83,6 +106,7 @@ export default {
       renameBtn.disabled = !pickedPath || !next || next === pickedPath;
       clearBtn.disabled = !pickedPath;
       newPathBox.disabled = !pickedPath;
+      renameBox.hidden = !renameShown || !pickedPath;
     };
 
     // Document previewer (Marvin, 2026-12-28), modeled on
@@ -163,13 +187,15 @@ export default {
       }
     };
 
-    const pick = (path) => {
+    const pick = (path, showRename = false) => {
       pickedPath = path;
       picked.textContent = path;
       newPathBox.value = path;
+      renameShown = showRename;
       syncRename();
       renderPreview();
       render();
+      if (showRename) newPathBox.focus();
     };
 
     // Open/Download on every file row (Marvin, 2026-12-15:
@@ -206,9 +232,15 @@ export default {
       });
       const acts = document.createElement("span");
       acts.className = "sh-row-acts";
+      const renameRowBtn = document.createElement("button");
+      renameRowBtn.type = "button";
+      renameRowBtn.className = "sh-row-act sh-row-rename";
+      renameRowBtn.textContent = "Rename";
+      renameRowBtn.addEventListener("click", () => pick(path, true));
       acts.append(
         fileAction(path, "Open", false),
         fileAction(path, "Download", true),
+        renameRowBtn,
       );
       row.append(name, acts);
       return row;
@@ -316,53 +348,100 @@ export default {
       return counts;
     };
 
-    const renderPayees = () => {
-      if (payee !== null) {
+    const letterOf = (name) =>
+      /^[a-z]/i.test(name) ? name[0].toUpperCase() : "#";
+
+    // filterWords: null for the plain list, else the payee
+    // filter's words -- matching payees show inside their
+    // letter folders, auto-expanded (Marvin, 2026-12-28).
+    const renderPayees = (filterWords = null) => {
+      if (payee !== null && !filterWords) {
         renderPayeeDocs();
         return;
       }
       const counts = payeeCounts();
-      const names = [...counts.keys()].sort((a, b) =>
+      let names = [...counts.keys()].sort((a, b) =>
         a.localeCompare(b, undefined, { sensitivity: "base" }),
       );
-      count.textContent =
-        `${names.length} payee${names.length === 1 ? "" : "s"} ` +
-        `in f/${book}/ — pick one, or search above.`;
-      moreBtn.hidden = true;
-      let letter = null;
+      if (filterWords) {
+        names = names.filter((name) =>
+          filterWords.every((w) => name.toLowerCase().includes(w)),
+        );
+      }
+      const groups = new Map(); // letter -> [payee names]
       for (const name of names) {
-        const initial = /^[a-z]/i.test(name)
-          ? name[0].toUpperCase()
-          : "#";
-        if (initial !== letter) {
-          letter = initial;
-          const head = document.createElement("div");
-          head.className = "sh-letter";
-          head.id = `sh-letter-${letter}`;
-          head.textContent = letter;
-          results.append(head);
-        }
-        const row = document.createElement("a");
-        row.href = "#";
-        row.className = "sh-row sh-folder";
-        const n = counts.get(name);
-        row.append(
-          document.createTextNode(`${name} `),
+        const letter = letterOf(name);
+        if (!groups.has(letter)) groups.set(letter, []);
+        groups.get(letter).push(name);
+      }
+      count.textContent = filterWords
+        ? `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+          `match the filter in f/${book}/.`
+        : `${names.length} payee${names.length === 1 ? "" : "s"} ` +
+          `in f/${book}/ — open a letter, or filter above.`;
+      moreBtn.hidden = true;
+      if (!names.length) {
+        count.textContent = filterWords
+          ? "No payees match the filter."
+          : `No payee folders under f/${book}/.`;
+        return;
+      }
+      for (const [letter, groupNames] of groups) {
+        const expanded = filterWords
+          ? !filterCollapsed.has(letter)
+          : expandedLetters.has(letter);
+        const fileTotal = groupNames.reduce(
+          (sum, name) => sum + counts.get(name),
+          0,
+        );
+        const head = document.createElement("a");
+        head.href = "#";
+        head.className = "sh-row sh-folder sh-letter";
+        head.id = `sh-letter-${letter}`;
+        head.setAttribute("aria-expanded", expanded ? "true" : "false");
+        head.append(
+          document.createTextNode(`${expanded ? "▾" : "▸"} ${letter}/ `),
           Object.assign(document.createElement("span"), {
             className: "sh-row-meta",
-            textContent: `(${n} file${n === 1 ? "" : "s"})`,
+            textContent:
+              `(${groupNames.length} payee` +
+              `${groupNames.length === 1 ? "" : "s"}, ` +
+              `${fileTotal} file${fileTotal === 1 ? "" : "s"})`,
           }),
         );
-        row.addEventListener("click", (event) => {
+        head.addEventListener("click", (event) => {
           event.preventDefault();
-          payee = name;
-          cap = PAGE;
+          const set = filterWords ? filterCollapsed : expandedLetters;
+          if (set.has(letter)) set.delete(letter);
+          else set.add(letter);
           render();
         });
-        results.append(row);
-      }
-      if (!names.length) {
-        count.textContent = `No payee folders under f/${book}/.`;
+        results.append(head);
+        if (!expanded) continue;
+        for (const name of groupNames) {
+          const row = document.createElement("a");
+          row.href = "#";
+          row.className = "sh-row sh-folder sh-payee-row";
+          const n = counts.get(name);
+          row.append(
+            document.createTextNode(`${name} `),
+            Object.assign(document.createElement("span"), {
+              className: "sh-row-meta",
+              textContent: `(${n} file${n === 1 ? "" : "s"})`,
+            }),
+          );
+          row.addEventListener("click", (event) => {
+            event.preventDefault();
+            payee = name;
+            mode = "payees";
+            search.value = "";
+            filterCollapsed.clear();
+            cap = PAGE;
+            syncMode();
+            render();
+          });
+          results.append(row);
+        }
       }
     };
 
@@ -386,6 +465,7 @@ export default {
       back.textContent = "← All payees";
       back.addEventListener("click", (event) => {
         event.preventDefault();
+        expandedLetters.add(letterOf(payee));
         payee = null;
         cap = PAGE;
         render();
@@ -429,7 +509,7 @@ export default {
       if (!files) return;
       const raw = search.value.trim();
       let regex = null;
-      if (raw && regexBox.checked) {
+      if (raw && searchKind === "path" && regexBox.checked) {
         try {
           regex = new RegExp(raw, "i");
         } catch (err) {
@@ -443,7 +523,9 @@ export default {
       count.className = "sh-count";
       results.replaceChildren();
       renderCrumbs();
-      if (raw) {
+      if (raw && searchKind === "payee") {
+        renderPayees(raw.toLowerCase().split(/\s+/));
+      } else if (raw) {
         renderSearch(regex ? raw : raw.toLowerCase(), regex);
       } else if (mode === "payees") {
         renderPayees();
@@ -466,13 +548,48 @@ export default {
 
     search.addEventListener("input", () => {
       cap = PAGE;
+      filterCollapsed.clear();
       render();
+    });
+    const syncSearchKind = () => {
+      searchPayeeBtn.classList.toggle("sh-mode-on", searchKind === "payee");
+      searchPathBtn.classList.toggle("sh-mode-on", searchKind === "path");
+      searchPayeeBtn.setAttribute(
+        "aria-pressed",
+        searchKind === "payee" ? "true" : "false",
+      );
+      searchPathBtn.setAttribute(
+        "aria-pressed",
+        searchKind === "path" ? "true" : "false",
+      );
+      if (regexLabel instanceof HTMLElement) {
+        regexLabel.hidden = searchKind !== "path";
+      }
+      search.placeholder =
+        searchKind === "payee"
+          ? "Filter payees by name"
+          : regexBox.checked
+            ? "Search files by regex"
+            : "Search files by name or path";
+    };
+    searchPayeeBtn.addEventListener("click", () => {
+      searchKind = "payee";
+      cap = PAGE;
+      filterCollapsed.clear();
+      syncSearchKind();
+      render();
+      search.focus();
+    });
+    searchPathBtn.addEventListener("click", () => {
+      searchKind = "path";
+      cap = PAGE;
+      syncSearchKind();
+      render();
+      search.focus();
     });
     regexBox.addEventListener("change", () => {
       cap = PAGE;
-      search.placeholder = regexBox.checked
-        ? "Search files by regex"
-        : "Search files by name or path";
+      syncSearchKind();
       render();
       search.focus();
     });
@@ -506,7 +623,13 @@ export default {
       render();
     });
     newPathBox.addEventListener("input", syncRename);
+    cancelRenameBtn.addEventListener("click", () => {
+      renameShown = false;
+      newPathBox.value = pickedPath;
+      syncRename();
+    });
     clearBtn.addEventListener("click", () => {
+      renameShown = false;
       pickedPath = "";
       picked.textContent = "No file picked yet.";
       newPathBox.value = "";
@@ -541,6 +664,7 @@ export default {
             msg += ` Warnings: ${warnings.join("; ")}`;
           }
           say(msg);
+          renameShown = false;
           pickedPath = "";
           picked.textContent = "No file picked yet.";
           newPathBox.value = "";
@@ -556,6 +680,7 @@ export default {
 
     syncRename();
     syncMode();
+    syncSearchKind();
     renderPreview();
     loadFiles();
   },

@@ -57,8 +57,15 @@
   .sh-modes { display: flex; gap: 6px; margin-bottom: 6px; }
   .sh-mode { padding: 6px 14px; font-size: 13px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; color: #222; cursor: pointer; }
   .sh-mode.sh-mode-on { background: hsla(203, 100%, 50%, 0.22); border-color: #68a; font-weight: bold; }
-  /* A-Z group headers in the payee list. */
-  .sh-letter { font-weight: bold; font-size: 13px; padding: 8px 10px 2px; color: #555; border-bottom: 1px solid #eee; }
+  /* A-Z groups are dynamic folders (Marvin, 2026-12-28):
+     letter rows expand/collapse, payee folders sit inside
+     them, indented. */
+  a.sh-letter { color: #333; }
+  a.sh-payee-row { padding-left: 30px; }
+  button.sh-row-act { font-family: inherit; }
+  .sh-search-kinds { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+  .sh-search-kinds .sh-kind-label { font-size: 13px; color: #666; }
+  #sh-rename-box[hidden], .sh-regex[hidden] { display: none; }
   /* Existing layout unchanged; the previewer sits below
      it in both desktop and mobile (Marvin, 2026-12-28:
      keep the desktop layout as it stands, preview below
@@ -75,9 +82,11 @@
 </style>
 
 <p class="sh-meta">
-  This book's payees first, grouped A–Z; pick a payee to see its
-  documents, pick a document to preview it. Search any file by name,
-  open or download it from its row, then rename or move it in place.
+  This book's payees first, inside A–Z letter folders; open a letter,
+  pick a payee to see its documents, pick a document to preview it.
+  The search box filters payees by name by default; Full path searches
+  every file by name or path. Open or download from a file's row, or
+  Rename beside them to rename/move it in place.
   Browse repo is the explicit way to b/, t/, and the rest of the tree.
   A tracked file renames staged (git mv) on <b>{{ data["branch"] }}</b>;
   doc references in the bean files that point at it are updated and
@@ -92,9 +101,14 @@
     <button type="button" id="sh-mode-payees" class="sh-mode sh-mode-on" aria-pressed="true">Payees</button>
     <button type="button" id="sh-mode-browse" class="sh-mode" aria-pressed="false">Browse repo</button>
   </div>
+  <div class="sh-search-kinds">
+    <span class="sh-kind-label">Search:</span>
+    <button type="button" id="sh-search-payee" class="sh-mode sh-mode-on" aria-pressed="true">Payee filter</button>
+    <button type="button" id="sh-search-path" class="sh-mode" aria-pressed="false">Full path</button>
+  </div>
   <div class="sh-search-row">
-    <input type="text" id="sh-search" class="sh-search" placeholder="Search files by name or path" autocomplete="off">
-    <label class="sh-regex" title="Treat the search text as a regular expression"><input type="checkbox" id="sh-regex">Regex&nbsp;.*</label>
+    <input type="text" id="sh-search" class="sh-search" placeholder="Filter payees by name" autocomplete="off">
+    <label class="sh-regex" id="sh-regex-label" title="Treat the search text as a regular expression" hidden><input type="checkbox" id="sh-regex">Regex&nbsp;.*</label>
   </div>
   <div class="sh-main">
     <div class="sh-left">
@@ -103,9 +117,14 @@
       <div class="sh-results" id="sh-results"></div>
       <button type="button" id="sh-more" class="sh-btn" hidden>Show more</button>
       <div class="sh-picked-name" id="sh-picked">No file picked yet.</div>
-      <label class="sh-path-label" for="sh-new-path">New path</label>
-      <textarea id="sh-new-path" class="sh-new-path" rows="1" disabled></textarea>
-      <button type="button" id="sh-rename" class="sh-btn" disabled>Rename</button>
+      <!-- Rename box shown only from a row's Rename button,
+           beside Open/Download (Marvin, 2026-12-28). -->
+      <div id="sh-rename-box" hidden>
+        <label class="sh-path-label" for="sh-new-path">New path</label>
+        <textarea id="sh-new-path" class="sh-new-path" rows="1" disabled></textarea>
+        <button type="button" id="sh-rename" class="sh-btn" disabled>Rename</button>
+        <button type="button" id="sh-rename-cancel" class="sh-btn">Cancel</button>
+      </div>
       <button type="button" id="sh-clear" class="sh-btn" disabled>Clear</button>
     </div>
     <div class="sh-preview" id="sh-preview"></div>
