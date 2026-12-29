@@ -3,6 +3,117 @@
 /** @type import("../../../../frontend/src/extensions").ExtensionModule */
 export default {
   onExtensionPageLoad(ctx) {
+    // iOS focus zoom (Marvin, 2026-12-29): the 13px
+    // message box (and other small Nest text fields)
+    // make iOS zoom the page on focus, hiding the
+    // surrounding card. He rejected 16px fonts, so
+    // cap the viewport's maximum-scale at the current
+    // visual scale while a Nest text field is focused:
+    // the auto-zoom target becomes where he already
+    // is (even at his 50% page zoom), and pinch zoom
+    // still works on iOS. Original meta restored on
+    // blur, and if Nest leaves the DOM while focused
+    // (fava partial navigation), so the cap never
+    // leaks into the rest of fava. Installed once per
+    // document, delegation covers dynamically rendered
+    // stash cards; touchstart/pointerdown cap before
+    // focus lands, focusin covers keyboard/programmatic
+    // focus.
+    if (!document.documentElement.dataset.bpZoomGuard) {
+      document.documentElement.dataset.bpZoomGuard = "1";
+      const ua = navigator.userAgent || "";
+      const isIOS =
+        /iPhone|iPad|iPod/.test(ua) ||
+        (/Macintosh/.test(ua) &&
+          navigator.maxTouchPoints > 1);
+      if (isIOS) {
+        let original = null;
+        let observer = null;
+        const meta = () =>
+          document.querySelector('meta[name="viewport"]');
+        const isTextField = (el) => {
+          if (!(el instanceof HTMLElement)) return false;
+          if (!el.closest("#bp-root")) return false;
+          if (el instanceof HTMLTextAreaElement)
+            return true;
+          if (el instanceof HTMLInputElement)
+            return ![
+              "button", "checkbox", "color", "file",
+              "hidden", "image", "radio", "range",
+              "reset", "submit",
+            ].includes(el.type);
+          return el.isContentEditable;
+        };
+        const restore = () => {
+          if (observer) {
+            observer.disconnect();
+            observer = null;
+          }
+          if (original === null) return;
+          const m = meta();
+          if (m) m.setAttribute("content", original);
+          original = null;
+        };
+        const cap = (el) => {
+          if (!isTextField(el)) return;
+          const m = meta();
+          if (!m) return;
+          if (original === null)
+            original = m.getAttribute("content") || "";
+          const scale =
+            window.visualViewport?.scale || 1;
+          const base = original
+            .split(",")
+            .map((part) => part.trim())
+            .filter(
+              (part) =>
+                part &&
+                !/^maximum-scale\s*=/i.test(part) &&
+                !/^user-scalable\s*=/i.test(part),
+            )
+            .join(", ");
+          m.setAttribute(
+            "content",
+            `${base}, maximum-scale=${scale}`,
+          );
+          if (!observer && window.MutationObserver) {
+            observer = new MutationObserver(() => {
+              const active = document.activeElement;
+              if (
+                !document.getElementById("bp-root") ||
+                (active && active !== document.body &&
+                  !isTextField(active) &&
+                  !document
+                    .getElementById("bp-root")
+                    ?.contains(active))
+              )
+                restore();
+            });
+            observer.observe(document.body, {
+              childList: true,
+              subtree: true,
+            });
+          }
+        };
+        document.addEventListener(
+          "touchstart",
+          (event) => cap(event.target),
+          { passive: true, capture: true },
+        );
+        document.addEventListener(
+          "pointerdown",
+          (event) => cap(event.target),
+          { capture: true },
+        );
+        document.addEventListener("focusin", (event) =>
+          cap(event.target),
+        );
+        document.addEventListener("focusout", (event) => {
+          if (!isTextField(event.relatedTarget))
+            restore();
+        });
+      }
+    }
     const initNest = () => {
     // Raw file URLs carry no worktree token: the picker always
     // operates on the clone fava displays.
