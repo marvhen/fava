@@ -619,13 +619,68 @@ export default {
           // single posting. Added lines green, removed red,
           // the rest of the entry plain -- the whole entry
           // reads top to bottom, then the diff below it.
+          // For a purely added entry the diff below only
+          // repeats the full entry, so it is left out
+          // (Marvin, 2026-12-29); an edited (or removed)
+          // entry keeps its diff. Purely added means every
+          // touched entry is an addition and every added
+          // diff line is one of those entries' lines (blank
+          // separators aside) with nothing removed -- any
+          // other change in the file keeps the diff, so
+          // nothing is hidden. The entry buttons the diff
+          // carried (edit / move to bottom / undo) move up
+          // under their full entry.
+          const diffLines = (diff || "(no diff)").split("\n");
+          const markers = [];
+          for (const line of diffLines) {
+            if (!line.startsWith("\x01ENTRY\t")) continue;
+            try {
+              markers.push(JSON.parse(line.slice(7)));
+            } catch {
+              markers.push(null);
+            }
+          }
+          let purelyAdded =
+            !!entries?.length &&
+            markers.length === entries.length &&
+            markers.every((marker) => marker) &&
+            entries.every((entry) => entry.change === "added");
+          if (purelyAdded) {
+            const unaccounted = new Map();
+            for (const entry of entries) {
+              for (const line of entry.lines ?? []) {
+                if (line.status !== "add") continue;
+                unaccounted.set(
+                  line.text,
+                  (unaccounted.get(line.text) ?? 0) + 1,
+                );
+              }
+            }
+            for (const line of diffLines) {
+              if (line.startsWith("-") && !line.startsWith("---")) {
+                purelyAdded = false;
+                break;
+              }
+              if (!line.startsWith("+") || line.startsWith("+++")) {
+                continue;
+              }
+              const text = line.slice(1);
+              if (!text.trim()) continue;
+              const left = unaccounted.get(text) ?? 0;
+              if (!left) {
+                purelyAdded = false;
+                break;
+              }
+              unaccounted.set(text, left - 1);
+            }
+          }
           if (entries?.length) {
             addRow(
               null,
               "bp-hdr bp-full-entry-head",
               entries.length === 1 ? "Full entry" : "Full entries",
             );
-            for (const entry of entries) {
+            entries.forEach((entry, entryIdx) => {
               addRow(
                 null,
                 "bp-hdr bp-full-entry-label",
@@ -649,11 +704,17 @@ export default {
                   sign + line.text,
                 );
               }
+              if (purelyAdded && markers[entryIdx]) {
+                addEntryRow(markers[entryIdx]);
+              }
+            });
+            if (!purelyAdded) {
+              addRow(null, "bp-hdr bp-full-entry-head", "Diff");
             }
-            addRow(null, "bp-hdr bp-full-entry-head", "Diff");
           }
+          if (purelyAdded) return;
           let newLine = 0;
-          (diff || "(no diff)").split("\n").forEach((line, idx, all) => {
+          diffLines.forEach((line, idx, all) => {
             if (line === "" && idx === all.length - 1) return;
             if (line.startsWith("\x01ENTRY\t")) {
               let marker = null;
