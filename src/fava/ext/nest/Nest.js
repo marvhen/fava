@@ -1709,6 +1709,11 @@ export default {
       const back = document.getElementById("bp-stash-back");
       const backLink = back?.querySelector("a");
       if (back instanceof HTMLElement) back.hidden = false;
+      // Solo view: the way back to one stash is not
+      // needed here -- All stashes and the dropdown
+      // already show (Marvin, 2026-12-29).
+      const solo = document.getElementById("bp-stash-solo");
+      if (solo instanceof HTMLElement) solo.hidden = true;
       if (backLink instanceof HTMLAnchorElement) {
         backLink.href = stashDeepLink(null).href;
       }
@@ -1842,6 +1847,33 @@ export default {
         );
       }
     } else {
+      // All-stashes view (?list=1): mirror of the solo
+      // view's All stashes link, back to one stash --
+      // the newest, the same stash the solo default
+      // opens on -- switching in place like the
+      // dropdown, no reload (Marvin, 2026-12-29). No
+      // stashes, no link: nothing to go to.
+      const soloName = newestStashName();
+      const solo = document.getElementById("bp-stash-solo");
+      const soloLink = solo?.querySelector("a");
+      if (
+        soloName &&
+        solo instanceof HTMLElement &&
+        soloLink instanceof HTMLAnchorElement
+      ) {
+        solo.hidden = false;
+        soloLink.href = stashDeepLink(soloName).href;
+        soloLink.addEventListener("click", (event) => {
+          event.preventDefault();
+          setStashParam(soloName);
+          if (applySoloStash(soloName)) {
+            say("");
+            document
+              .getElementById("bp-stash-switch")
+              ?.scrollIntoView({ block: "start" });
+          }
+        });
+      }
       try {
         const openHash = sessionStorage.getItem(stashOpenKey);
         if (openHash) {
