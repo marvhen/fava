@@ -2269,10 +2269,9 @@ export default {
         ".bp-todo-badges",
       );
       const noteBox = container.querySelector(".bp-todo-note");
-      const count = container.querySelector(
-        ".bp-todo-note-count",
-      );
       const sendBtn = container.querySelector(".bp-todo-send");
+      const resetBtn =
+        container.querySelector(".bp-todo-reset");
       if (
         !(select instanceof HTMLSelectElement) ||
         !badgesBox ||
@@ -2393,14 +2392,48 @@ export default {
             say("Adding todo failed.", true);
           });
       });
-      const showCount = () => {
-        if (count) {
-          count.textContent =
-            `${stripTodoStamp(noteBox.value).length}/1000`;
-        }
+      // Auto-grow (Marvin, 2026-12-29): the message
+      // box fits its content vertically, shrinking
+      // back when cleared (Reset) or shortened.
+      const fitNote = () => {
+        noteBox.style.height = "auto";
+        noteBox.style.height =
+          `${noteBox.scrollHeight}px`;
       };
-      noteBox.addEventListener("input", showCount);
-      showCount();
+      noteBox.addEventListener("input", fitNote);
+      fitNote();
+      if (resetBtn instanceof HTMLButtonElement) {
+        resetBtn.addEventListener("click", () => {
+          // Reset (Marvin, 2026-12-29): clear the
+          // message box only -- the todos stay, and
+          // nothing is sent. Clearing the stored note
+          // too (no stamp, so no queue touch) keeps
+          // the old text from coming back on reload.
+          const restoreBusy = busy(resetBtn);
+          if (!restoreBusy) return;
+          ctx.api
+            .post("stash-todo-set-note", {
+              name: stashName,
+              note: "",
+            })
+            .then((res) => {
+              restoreBusy();
+              if (!res.ok) {
+                say(
+                  res.error ?? "Resetting message failed.",
+                  true,
+                );
+                return;
+              }
+              noteBox.value = res.note ?? "";
+              fitNote();
+            })
+            .catch(() => {
+              restoreBusy();
+              say("Resetting message failed.", true);
+            });
+        });
+      }
       sendBtn.addEventListener("click", () => {
         // No typed note required: the red todos on the
         // stash are the instruction, and the server
@@ -2429,7 +2462,7 @@ export default {
               return null;
             }
             noteBox.value = res.note ?? "";
-            showCount();
+            fitNote();
             return ctx.api.post("send-to-Muse", {
               message: typed,
               context: {

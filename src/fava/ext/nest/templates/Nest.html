@@ -216,7 +216,11 @@
   .bp-todo-badge { flex: 0 1 auto; max-width: 100%; min-height: 28px; padding: 4px 10px; font-size: 13px; }
   .bp-todo-message { font-size: 13px; color: #222; overflow-wrap: anywhere; padding-top: 4px; }
   .bp-todo-legacy-note { font-size: 13px; color: #666; overflow-wrap: anywhere; margin: 2px 0; }
-  .bp-todo-note { display: block; width: 100%; box-sizing: border-box; resize: vertical; font-size: 16px; margin: 6px 0; }
+  /* Message box matches the surrounding controls
+     (Reset/Send/Edit todos, 13px; Marvin, 2026-12-29).
+     Below 16px, iOS may zoom on focus -- his call,
+     phone check pending. */
+  .bp-todo-note { display: block; width: 100%; box-sizing: border-box; resize: vertical; font-size: 13px; margin: 6px 0; }
   .bp-todo-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .bp-todo-config[hidden] { display: none; }
   .bp-todo-config { margin: 6px 0; padding: 6px 10px; border: 1px solid #bbb; border-radius: 4px; background: #f7f7f7; box-sizing: border-box; }
@@ -601,8 +605,8 @@
       <button type="button" class="bp-cancel">Cancel</button>
     </div>
     <div class="bp-stash-todos" data-hash="{{ stash["commit"] }}" data-name="{{ stash["name"] }}" data-definitions='{{ data["todo_definitions"] | tojson }}'>
-      <label class="bp-todo-add">Add todo
-        <select class="bp-todo-select">
+      <label class="bp-todo-add">
+        <select class="bp-todo-select" aria-label="Add todo">
           <option value="">Add a todo…</option>
           {% for todo in stash["todos"]["available"] %}<option value="{{ todo["id"] }}">{{ todo["name"] }}</option>{% endfor %}
         </select>
@@ -613,8 +617,8 @@
       {% for note in stash["todos"]["notes"] %}<div class="bp-todo-legacy-note">{{ note }}</div>{% endfor %}
       <textarea class="bp-todo-note" rows="2" maxlength="1036" placeholder="Notes for Muse, optional (1000 characters max)">{{ stash["todos"]["note"] }}</textarea>
       <div class="bp-todo-row">
+        <button type="button" class="bp-doc-op bp-todo-reset">Reset</button>
         <button type="button" class="bp-doc-op bp-todo-send">Send to Muse</button>
-        <span class="bp-meta bp-todo-note-count">{{ stash["todos"]["note"] | length }}/1000</span>
         <a href="#" class="bp-doc-op bp-todo-config-edit">Edit todos</a>
       </div>
       <div class="bp-todo-config" hidden></div>
