@@ -1670,6 +1670,18 @@ export default {
       const body = card.querySelector(".bp-stash-body");
       const chevron = card.querySelector(".bp-stash-chevron");
       if (body instanceof HTMLElement) body.hidden = !open;
+      if (open) {
+        // The message box auto-grows by measuring
+        // scrollHeight, which is 0 while its card is
+        // hidden; refit now that it is shown, or a
+        // one-line note opens too short to read
+        // (Marvin, 2026-12-29).
+        for (const box of card.querySelectorAll(
+          ".bp-todo-note",
+        )) {
+          box._bpFitNote?.();
+        }
+      }
       if (chevron) chevron.textContent = open ? "▾" : "▸";
       try {
         if (open) {
@@ -2601,9 +2613,24 @@ export default {
       // back when cleared (Reset) or shortened.
       const fitNote = () => {
         noteBox.style.height = "auto";
-        noteBox.style.height =
-          `${noteBox.scrollHeight}px`;
+        const content = noteBox.scrollHeight;
+        // A hidden card measures 0; leave the box at
+        // its natural rows height instead of pinning
+        // it to 0px, and refit when the card opens
+        // (setStashOpen) -- otherwise switching to
+        // this stash shows a box too short for its
+        // one line of text (Marvin, 2026-12-29).
+        if (!content) return;
+        // box-sizing: border-box, but scrollHeight
+        // excludes the borders, so add them back or
+        // the box clips its last line by that much.
+        const style = window.getComputedStyle(noteBox);
+        const borders =
+          (parseFloat(style.borderTopWidth) || 0) +
+          (parseFloat(style.borderBottomWidth) || 0);
+        noteBox.style.height = `${content + borders}px`;
       };
+      noteBox._bpFitNote = fitNote;
       noteBox.addEventListener("input", fitNote);
       fitNote();
       if (resetBtn instanceof HTMLButtonElement) {
